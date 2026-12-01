@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import RawiCore
 
@@ -113,4 +114,169 @@ final class FakeSource: TextSourcing {
         await c2.readSelection("Only this."); await settle()
         #expect(e2.speeds == [0.75])
     }
+
+    // MARK: - Stale results, cancellation, errors, dictation
+
+    func makeGated(settings: ReadingSettings = ReadingSettings()) -> (ReadingController, FakeSpeechEngine, GatedSource) {
+        let engine = FakeSpeechEngine()
+        let source = GatedSource()
+        let controller = ReadingController(engine: engine, source: source) { settings }
+        return (controller, engine, source)
+    }
+    func page(_ text: String) -> PageText { PageText(text: text, highlight: nil, highlightHint: nil) }
+
+    @Test("stop during loading wins over the late result") func stopWhileLoading() async {
+        let (c, e, src) = makeGated()
+        let read = Task { await c.readPage() }
+        await settle()
+        #expect(c.session.state == .loading)
+        c.stop()
+        src.release(0, .success(page("One. Two.")))
+        await read.value; await settle()
+        #expect(c.session.state == .idle)
+        #expect(e.spoken.isEmpty)
+        #expect(c.note == nil)
+    }
+
+    @Test("stop during a Services read wins over the late result") func stopWhileLoadingSelection() async {
+        let (c, e, src) = makeGated()
+        let read = Task { await c.readSelection("Two.") }
+        await settle()
+        c.stop()
+        src.release(0, .success(page("One. Two. Three.")))
+        await read.value; await settle()
+        #expect(c.session.state == .idle)
+        #expect(e.spoken.isEmpty)
+        #expect(c.note == nil)
+    }
+
+    @Test("with two overlapping reads only the newer one is spoken") func overlapping() async {
+        let (c, e, src) = makeGated()
+        let first = Task { await c.readPage() }
+        await settle()
+        let second = Task { await c.readPage() }
+        await settle()
+        #expect(src.callCount == 2)
+        src.release(1, .success(page("Newer.")))
+        await second.value; await settle()
+        src.release(0, .success(page("Older.")))
+        await first.value; await settle()
+        #expect(e.spoken == ["Newer."])
+    }
+
+    @Test("the shortcut during loading cancels the load") func shortcutCancelsLoading() async {
+        let (c, e, src) = makeGated()
+        let read = Task { await c.toggleOrRead() }
+        await settle()
+        #expect(c.session.state == .loading)
+        await c.toggleOrRead()
+        #expect(c.session.state == .idle)
+        src.release(0, .success(page("One.")))
+        await read.value; await settle()
+        #expect(c.session.state == .idle)
+        #expect(e.spoken.isEmpty)
+    }
+
+    @Test("a cancelled source returns quietly without a failure") func cancelled() async {
+        let (c, e, src) = makeGated()
+        let read = Task { await c.readPage() }
+        await settle()
+        src.release(0, .failure(CancellationError()))
+        await read.value; await settle()
+        #expect(c.session.state == .idle)
+        #expect(e.spoken.isEmpty)
+    }
+
+    @Test("an unexpected source error is an engine failure, not nothing to read") func otherError() async {
+        struct Boom: LocalizedError { var errorDescription: String? { "boom" } }
+        let (c, _, src) = makeGated()
+        let read = Task { await c.readPage() }
+        await settle()
+        src.release(0, .failure(Boom()))
+        await read.value
+        #expect(c.session.state == .failed(.engine("boom")))
+    }
+
+    @Test("dictation turned on while loading pauses the read when it starts") func dictationWhileLoading() async {
+        let (c, e, src) = makeGated()
+        let read = Task { await c.readPage() }
+        await settle()
+        c.setDictating(true)
+        src.release(0, .success(page("One. Two.")))
+        await read.value; await settle()
+        #expect(c.session.state == .pausedForDictation)
+        #expect(e.paused)
+        c.setDictating(false)
+        #expect(c.session.state == .reading)
+        #expect(!e.paused)
+    }
+
+    @Test("dictation while loading is ignored when the setting is off") func dictationWhileLoadingOff() async {
+        var s = ReadingSettings(); s.pauseWhileDictating = false
+        let (c, e, src) = makeGated(settings: s)
+        let read = Task { await c.readPage() }
+        await settle()
+        c.setDictating(true)
+        src.release(0, .success(page("One. Two.")))
+        await read.value; await settle()
+        #expect(c.session.state == .reading)
+        #expect(!e.paused)
+    }
+
+    @Test("dictation pauses a read in progress and releases it") func dictationPauses() async {
+        let (c, e) = make(.success(page("One. Two.")))
+        await c.readPage(); await settle()
+        c.setDictating(true)
+        #expect(c.session.state == .pausedForDictation)
+        #expect(e.paused)
+        c.setDictating(false)
+        #expect(c.session.state == .reading)
+    }
+
+    @Test("dictation does not pause when the setting is off") func dictationSettingOff() async {
+        var s = ReadingSettings(); s.pauseWhileDictating = false
+        let (c, _) = make(.success(page("One. Two.")), settings: s)
+        await c.readPage(); await settle()
+        c.setDictating(true)
+        #expect(c.session.state == .reading)
+    }
+
+    @Test("dictation ending releases the pause even after the setting is turned off") func dictationReleaseAfterSettingOff() async {
+        var s = ReadingSettings()
+        let box = SettingsBox(s)
+        let engine = FakeSpeechEngine()
+        let c = ReadingController(engine: engine, source: FakeSource(.success(page("One. Two.")))) { box.value }
+        await c.readPage(); await settle()
+        c.setDictating(true)
+        #expect(c.session.state == .pausedForDictation)
+        s.pauseWhileDictating = false
+        box.value = s
+        c.setDictating(false)
+        #expect(c.session.state == .reading)
+    }
+
+    @Test("a failed read does not keep the highlight-only note") func noteClearedOnFailure() async {
+        let (c, _) = make(.failure(.noAccessibility))
+        await c.readSelection("   ")
+        #expect(c.session.state == .failed(.nothingToRead))
+        #expect(c.note == nil)
+    }
+
+    @Test("stop clears the note") func stopClearsNote() async {
+        let (c, _) = make(.failure(.noAccessibility))
+        await c.readSelection("Only this."); await settle()
+        #expect(c.note != nil)
+        c.stop()
+        #expect(c.note == nil)
+        #expect(c.session.state == .idle)
+    }
+
+    @Test("a NaN speed falls back to normal speed") func nanSpeed() async {
+        var s = ReadingSettings(); s.speed = .nan
+        let (c, _) = make(.failure(.nothing), settings: s)
+        #expect(c.session.speed == 1)
+    }
 }
+
+@MainActor
+final class SettingsBox { var value: ReadingSettings; init(_ v: ReadingSettings) { value = v } }

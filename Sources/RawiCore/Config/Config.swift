@@ -228,6 +228,8 @@ public enum ReadingHighlightMode: String, Codable, Sendable, Equatable { case to
 public enum ReadingIconEdge: String, Codable, Sendable, Equatable { case left, right }
 
 public struct ReadingSettings: Codable, Sendable, Equatable {
+    /// The speeds the engine supports.
+    public static let speedRange: ClosedRange<Double> = 0.75...3
     public var speed: Double = 1
     public var skip: ReadingSkip = .sentence
     public var highlight: ReadingHighlightMode = .toEnd

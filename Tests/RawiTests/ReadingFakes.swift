@@ -43,3 +43,19 @@ final class FakeSpeechEngine: SpeechEngine {
 
 /// Lets the session's task run until it is waiting on the engine again.
 @MainActor func settle() async { for _ in 0..<10 { await Task.yield() } }
+
+/// A text source whose reads suspend until the test releases them, in call order.
+@MainActor
+final class GatedSource: TextSourcing {
+    private var pending: [CheckedContinuation<Result<PageText, Error>, Never>] = []
+    var callCount = 0
+    func readPage() async throws -> PageText {
+        callCount += 1
+        let result = await withCheckedContinuation { pending.append($0) }
+        return try result.get()
+    }
+    /// Lets the read that started at `index` (0 = first) return.
+    func release(_ index: Int, _ result: Result<PageText, Error>) {
+        pending[index].resume(returning: result)
+    }
+}
