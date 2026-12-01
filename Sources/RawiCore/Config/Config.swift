@@ -223,6 +223,44 @@ public struct OutputSettings: Codable, Sendable, Equatable {
     }
 }
 
+public enum ReadingSkip: String, Codable, Sendable, Equatable { case sentence, paragraph }
+public enum ReadingHighlightMode: String, Codable, Sendable, Equatable { case toEnd, only }
+public enum ReadingIconEdge: String, Codable, Sendable, Equatable { case left, right }
+
+public struct ReadingSettings: Codable, Sendable, Equatable {
+    public var speed: Double = 1
+    public var skip: ReadingSkip = .sentence
+    public var highlight: ReadingHighlightMode = .toEnd
+    public var iconEdge: ReadingIconEdge = .right
+    public var showIcon = true
+    public var autoPanel = false
+    public var inAppHighlight = true
+    public var pauseWhileDictating = true
+    public var servicesItem = true
+    /// A voice name as `SpeechVoice.name`. Empty means "the best one installed".
+    public var englishVoice = ""
+    public var arabicVoice = ""
+
+    public init() {}
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = ReadingSettings()
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? d.speed
+        skip = try c.decodeIfPresent(ReadingSkip.self, forKey: .skip) ?? d.skip
+        highlight = try c.decodeIfPresent(ReadingHighlightMode.self, forKey: .highlight) ?? d.highlight
+        iconEdge = try c.decodeIfPresent(ReadingIconEdge.self, forKey: .iconEdge) ?? d.iconEdge
+        showIcon = try c.decodeIfPresent(Bool.self, forKey: .showIcon) ?? d.showIcon
+        autoPanel = try c.decodeIfPresent(Bool.self, forKey: .autoPanel) ?? d.autoPanel
+        inAppHighlight = try c.decodeIfPresent(Bool.self, forKey: .inAppHighlight) ?? d.inAppHighlight
+        pauseWhileDictating = try c.decodeIfPresent(Bool.self, forKey: .pauseWhileDictating)
+            ?? d.pauseWhileDictating
+        servicesItem = try c.decodeIfPresent(Bool.self, forKey: .servicesItem) ?? d.servicesItem
+        englishVoice = try c.decodeIfPresent(String.self, forKey: .englishVoice) ?? d.englishVoice
+        arabicVoice = try c.decodeIfPresent(String.self, forKey: .arabicVoice) ?? d.arabicVoice
+    }
+}
+
 public struct Config: Codable, Sendable, Equatable {
     public var appearance: Appearance
     public var hotkey: String
@@ -240,6 +278,9 @@ public struct Config: Codable, Sendable, Equatable {
     /// Hold to speak a command. Its own key on purpose: a phrase you dictate must
     /// never be mistaken for a command you meant.
     public var commandHotkey: String = "ctrl+option+c"
+    /// Reads the page aloud. Carbon, like transform and command: no permission.
+    public var readHotkey: String = "ctrl+option+r"
+    public var reading = ReadingSettings()
     public var engine: EngineKind
     public var whispercpp: WhisperCppSettings
     public var api: APISettings
@@ -304,6 +345,8 @@ public struct Config: Codable, Sendable, Equatable {
         transformHotkey = try c.decodeIfPresent(String.self, forKey: .transformHotkey)
             ?? d.transformHotkey
         commandHotkey = try c.decodeIfPresent(String.self, forKey: .commandHotkey) ?? d.commandHotkey
+        readHotkey = try c.decodeIfPresent(String.self, forKey: .readHotkey) ?? d.readHotkey
+        reading = try c.decodeIfPresent(ReadingSettings.self, forKey: .reading) ?? d.reading
         engine = try c.decodeIfPresent(EngineKind.self, forKey: .engine) ?? d.engine
         whispercpp = try c.decodeIfPresent(WhisperCppSettings.self, forKey: .whispercpp)
             ?? d.whispercpp
