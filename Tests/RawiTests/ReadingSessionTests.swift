@@ -216,7 +216,8 @@ import Testing
         #expect(e.spoken.last == "Five.")
     }
 
-    @Test("skipping past the end during dictation, then clicking a sentence, speaks") func dictationSkipPastEndThenJump() async {
+    @Test("skipping past the end during dictation, then clicking a sentence, speaks when dictation ends")
+    func dictationSkipPastEndThenJump() async {
         let (s, e, plan) = make()
         s.start(plan: plan, from: 3, onlyThat: false)
         await settle()
@@ -224,8 +225,111 @@ import Testing
         s.next(unit: .paragraph); await settle()
         #expect(s.state == .finished)
         s.jump(toSentence: 0); await settle()
+        // Not into the microphone: it waits for dictation, then speaks from the click.
+        #expect(s.state == .pausedForDictation)
+        #expect(e.spoken.last == "Four.")
+        s.setDictating(false); await settle()
         #expect(!e.paused)
         #expect(s.state == .reading)
         #expect(e.spoken.last == "One.")
     }
+
+    // MARK: - A range of sentences
+
+    @Test("from one sentence through another, then finished") func through() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 1, through: 3)
+        await settle()
+        e.finishCurrent(); await settle()
+        e.finishCurrent(); await settle()
+        e.finishCurrent(); await settle()
+        #expect(e.spoken == ["Two.", "Three.", "Four."])
+        #expect(s.state == .finished)
+    }
+
+    @Test("an end before the start reads just the start") func throughBackwards() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 2, through: 0)
+        await settle()
+        e.finishCurrent(); await settle()
+        #expect(e.spoken == ["Three."])
+        #expect(s.state == .finished)
+    }
+
+    // MARK: - Paused by you, then dictation
+
+    @Test("a jump while you paused and dictation is on stays quiet until dictation ends") func jumpPausedDictating() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.setDictating(true)
+        s.jump(toSentence: 3)
+        await settle()
+        #expect(e.spoken == ["One."])
+        #expect(s.state == .pausedForDictation)
+        s.setDictating(false)
+        await settle()
+        #expect(e.spoken == ["One.", "Four."])
+        #expect(s.state == .reading)
+    }
+
+    @Test("a skip while you paused and dictation is on stays quiet too") func skipPausedDictating() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.setDictating(true)
+        s.next(unit: .sentence)
+        await settle()
+        #expect(e.spoken == ["One."])
+        s.setDictating(false)
+        await settle()
+        #expect(e.spoken == ["One.", "Two."])
+    }
+
+    @Test("resuming while dictation is on waits for dictation to end") func resumeWhileDictating() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.setDictating(true)
+        s.togglePause()
+        #expect(s.state == .pausedForDictation)
+        #expect(e.paused)
+        s.setDictating(false)
+        #expect(s.state == .reading)
+        #expect(!e.paused)
+    }
+
+    @Test("without dictation a jump while paused reads at once, as before") func jumpPausedNoDictation() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.jump(toSentence: 3)
+        await settle()
+        #expect(e.spoken == ["One.", "Four."])
+        #expect(s.state == .reading)
+    }
+
+    // MARK: - Arabic
+
+    @Test("an Arabic plan is spoken with the Arabic voice") func arabicVoice() async {
+        let (s, e, _) = make()
+        s.start(plan: ReadingPlan.make(text: "مرحبا. كيف حالك؟"), from: 0, onlyThat: false)
+        await settle()
+        #expect(e.voicesUsed.map(\.language) == [.arabic])
+    }
+
+    @Test("an Arabic plan with only English voices fails with no Arabic voice") func arabicNoVoice() async {
+        let engine = FakeSpeechEngine()
+        engine.voices = engine.voices.filter { $0.language == .english }
+        let s = ReadingSession(engine: engine) { language in engine.voices.first { $0.language == language } }
+        s.start(plan: ReadingPlan.make(text: "مرحبا. كيف حالك؟"), from: 0, onlyThat: false)
+        await settle()
+        #expect(s.state == .failed(.noVoice(.arabic)))
+        #expect(engine.spoken.isEmpty)
+    }
 }
+

@@ -64,7 +64,8 @@ final class FakeSource: TextSourcing {
         let (c, e) = make(.failure(.nothing))
         await c.readSelection("Only this."); await settle()
         #expect(e.spoken == ["Only this."])
-        #expect(c.note != nil)
+        // Accessibility is there; it is the page that couldn't be read.
+        #expect(c.note == "Highlight only. Rawi couldn’t read the rest of the page.")
     }
 
     @Test("a Services highlight that is not on the page reads just that text") func servicesOffPage() async {
@@ -73,7 +74,7 @@ final class FakeSource: TextSourcing {
         #expect(e.spoken == ["Elsewhere."])
         e.finishCurrent(); await settle()
         #expect(e.spoken == ["Elsewhere."])
-        #expect(c.note != nil)
+        #expect(c.note == "Highlight only. Rawi couldn’t read the rest of the page.")
     }
 
     @Test("a Services highlight continues to the end when the page can be read") func servicesContinues() async {
@@ -275,6 +276,131 @@ final class FakeSource: TextSourcing {
         var s = ReadingSettings(); s.speed = .nan
         let (c, _) = make(.failure(.nothing), settings: s)
         #expect(c.session.speed == 1)
+    }
+
+    // MARK: - Highlights not on the page, whole highlights
+
+    @Test("a highlight Rawi can't find on the page is what gets read, not the page") func highlightNotFound() async {
+        let (c, e) = make(.success(PageText(text: "Alpha one. Beta two.", highlight: "Elsewhere text.",
+                                            highlightHint: nil)))
+        await c.readPage(); await settle()
+        #expect(e.spoken == ["Elsewhere text."])
+        e.finishCurrent(); await settle()
+        #expect(c.session.state == .finished)
+        #expect(c.note == PageStarter.notFoundNote)
+    }
+
+    @Test("an Arabic highlight not on an English page is read in Arabic") func arabicHighlightNotFound() async {
+        let (c, e) = make(.success(PageText(text: "Alpha one. Beta two.", highlight: "مرحبا بكم جميعا.",
+                                            highlightHint: nil)))
+        await c.readPage(); await settle()
+        #expect(e.spoken == ["مرحبا بكم جميعا."])
+        #expect(e.voicesUsed.map(\.language) == [.arabic])
+    }
+
+    @Test("'only itself' reads every sentence of the highlight, then stops") func onlyWholeHighlight() async {
+        var s = ReadingSettings(); s.highlight = .only
+        let (c, e) = make(.success(PageText(text: "One. Two. Three. Four.", highlight: "Two. Three.",
+                                            highlightHint: nil)), settings: s)
+        await c.readPage(); await settle()
+        e.finishCurrent(); await settle()
+        e.finishCurrent(); await settle()
+        #expect(e.spoken == ["Two.", "Three."])
+        #expect(c.session.state == .finished)
+    }
+
+    @Test("a Services highlight in 'only itself' reads all of it") func servicesOnlyWhole() async {
+        var s = ReadingSettings(); s.highlight = .only
+        let (c, e) = make(.success(PageText(text: "One. Two. Three. Four.", highlight: nil, highlightHint: nil)),
+                          settings: s)
+        await c.readSelection("Two. Three."); await settle()
+        e.finishCurrent(); await settle()
+        e.finishCurrent(); await settle()
+        #expect(e.spoken == ["Two.", "Three."])
+        #expect(c.session.state == .finished)
+    }
+
+    // MARK: - Cancelling the page read itself
+
+    @Test("stop while getting the page cancels the source's work") func stopCancelsSource() async {
+        let (c, _, src) = makeGated()
+        let read = Task { await c.readPage() }
+        await settle()
+        c.stop()
+        src.release(0, .success(page("One.")))
+        await read.value
+        #expect(src.cancelledAtRelease == [true])
+    }
+
+    @Test("the shortcut while getting the page cancels the source's work") func shortcutCancelsSource() async {
+        let (c, _, src) = makeGated()
+        let read = Task { await c.toggleOrRead() }
+        await settle()
+        await c.toggleOrRead()
+        src.release(0, .success(page("One.")))
+        await read.value
+        #expect(src.cancelledAtRelease == [true])
+    }
+
+    @Test("a new read cancels the one still getting the page") func newReadCancelsOld() async {
+        let (c, e, src) = makeGated()
+        let first = Task { await c.readPage() }
+        await settle()
+        let second = Task { await c.readPage() }
+        await settle()
+        src.release(0, .success(page("Older.")))
+        await first.value
+        src.release(1, .success(page("Newer.")))
+        await second.value; await settle()
+        #expect(src.cancelledAtRelease == [true, false])
+        #expect(e.spoken == ["Newer."])
+    }
+
+    @Test("a Services read that is stopped cancels the source's work") func stopCancelsSelection() async {
+        let (c, _, src) = makeGated()
+        let read = Task { await c.readSelection("Two.") }
+        await settle()
+        c.stop()
+        src.release(0, .success(page("One. Two.")))
+        await read.value
+        #expect(src.cancelledAtRelease == [true])
+    }
+
+    // MARK: - Arabic voices
+
+    @Test("an Arabic page is read with the Arabic voice") func arabicVoice() async {
+        let (c, e) = make(.success(page("مرحبا بكم. هذه صفحة عربية.")))
+        await c.readPage(); await settle()
+        #expect(e.spoken == ["مرحبا بكم."])
+        #expect(e.voicesUsed.map(\.id) == ["majed"])
+    }
+
+    @Test("an Arabic page with only English voices fails, it is never read in English") func arabicNoVoice() async {
+        let engine = FakeSpeechEngine()
+        engine.voices = engine.voices.filter { $0.language == .english }
+        let c = ReadingController(engine: engine, source: FakeSource(.success(page("مرحبا بكم.")))) {
+            ReadingSettings()
+        }
+        await c.readPage(); await settle()
+        #expect(c.session.state == .failed(.noVoice(.arabic)))
+        #expect(engine.spoken.isEmpty)
+    }
+
+    // MARK: - Services turned off
+
+    @Test("Services turned off says so in Rawi when nothing is being read") func servicesOffIdle() {
+        let (c, _) = make(.success(page("One.")))
+        c.servicesTurnedOff()
+        #expect(c.session.state == .failed(.engine(ReadingController.servicesOffMessage)))
+    }
+
+    @Test("Services turned off during a read leaves the read alone and adds a note") func servicesOffReading() async {
+        let (c, e) = make(.success(page("One. Two.")))
+        await c.readPage(); await settle()
+        c.servicesTurnedOff()
+        #expect(c.session.state == .reading)
+        #expect(c.note == ReadingController.servicesOffMessage)
+        #expect(e.spoken == ["One."])
     }
 }
 

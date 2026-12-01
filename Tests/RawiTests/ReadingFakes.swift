@@ -49,9 +49,13 @@ final class FakeSpeechEngine: SpeechEngine {
 final class GatedSource: TextSourcing {
     private var pending: [CheckedContinuation<Result<PageText, Error>, Never>] = []
     var callCount = 0
+    /// Whether each read's task had been cancelled by the time it was released,
+    /// as a real source sees it before posting its next keystroke.
+    private(set) var cancelledAtRelease: [Bool] = []
     func readPage() async throws -> PageText {
         callCount += 1
         let result = await withCheckedContinuation { pending.append($0) }
+        cancelledAtRelease.append(Task.isCancelled)
         return try result.get()
     }
     /// Lets the read that started at `index` (0 = first) return.

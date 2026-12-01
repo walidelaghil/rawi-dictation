@@ -14,6 +14,14 @@ public final class ReadingController: ObservableObject {
     /// Dictation can begin while the page is still loading; remember it so the
     /// read starts paused instead of talking over the user.
     private var isDictating = false
+    /// The page read in flight. Cancelled by stop and by a newer read, so the
+    /// clipboard fallback stops before posting its next keystroke.
+    private var loadTask: Task<PageText, Error>?
+
+    public static let noAccessibilityNote = "Highlight only. Without Accessibility, Rawi can’t see the rest "
+        + "of the page. Allow it and Rawi reads on from your highlight."
+    public static let pageUnreadableNote = "Highlight only. Rawi couldn’t read the rest of the page."
+    public static let servicesOffMessage = "Read with Rawi is turned off on the Reading screen."
 
     public init(engine: SpeechEngine, source: TextSourcing,
                 settings: @escaping () -> ReadingSettings) {
@@ -34,10 +42,30 @@ public final class ReadingController: ObservableObject {
     }
 
     /// Starts the session, then honours dictation that began while loading.
-    private func startSession(plan: ReadingPlan, from sentence: Int, onlyThat: Bool) {
-        session.start(plan: plan, from: sentence, onlyThat: onlyThat)
+    private func startSession(plan: ReadingPlan, from sentence: Int, through last: Int?) {
+        session.start(plan: plan, from: sentence, through: last)
         if case .failed = session.state { note = nil }
         if isDictating { session.setDictating(true) }
+    }
+
+    /// Starts where the page starter says. A highlight that isn't on the page is
+    /// read on its own, in its own language, never the page's first sentence.
+    private func startSession(page plan: ReadingPlan, at start: PageStart) {
+        if let text = start.highlightText {
+            startSession(plan: ReadingPlan.make(text: text), from: 0, through: nil)
+        } else {
+            startSession(plan: plan, from: start.sentence,
+                         through: start.onlyHighlight ? (start.last ?? start.sentence) : nil)
+        }
+    }
+
+    /// Reads the page in a task of its own, so stop and a newer read can cancel it.
+    private func loadPage() async throws -> PageText {
+        loadTask?.cancel()
+        let task = Task { try await self.source.readPage() }
+        loadTask = task
+        defer { if loadTask == task { loadTask = nil } }
+        return try await task.value
     }
 
     /// The shortcut: pause or resume a read in progress, otherwise start one.
@@ -56,12 +84,12 @@ public final class ReadingController: ObservableObject {
         let token = generation
         session.begin()
         do {
-            let page = try await source.readPage()
+            let page = try await loadPage()
             guard token == generation else { return }
             let plan = ReadingPlan.make(text: page.text)
             let start = PageStarter.start(page: page, plan: plan, mode: settings().highlight)
             note = start.note
-            startSession(plan: plan, from: start.sentence, onlyThat: start.onlyHighlight)
+            startSession(page: plan, at: start)
         } catch is CancellationError {
             if token == generation { session.stop() }
         } catch {
@@ -83,23 +111,37 @@ public final class ReadingController: ObservableObject {
         generation += 1
         let token = generation
         session.begin()
-        let page = try? await source.readPage()
+        var page: PageText?
+        var failure: Error?
+        do { page = try await loadPage() } catch { failure = error }
         guard token == generation else { return }
         if let page, HighlightLocator.locate(text, in: page.text, hint: nil) != nil {
             let withHighlight = PageText(text: page.text, highlight: text, highlightHint: nil)
             let plan = ReadingPlan.make(text: page.text)
             let start = PageStarter.start(page: withHighlight, plan: plan, mode: settings().highlight)
             note = start.note
-            startSession(plan: plan, from: start.sentence, onlyThat: start.onlyHighlight)
+            startSession(page: plan, at: start)
             return
         }
-        note = "Highlight only. Without Accessibility, Rawi can’t see the rest of the page. "
-            + "Allow it and Rawi reads on from your highlight."
-        startSession(plan: ReadingPlan.make(text: text), from: 0, onlyThat: false)
+        // Say why only the highlight: missing permission is fixable, anything else isn't.
+        note = (failure as? TextSourceError) == .noAccessibility
+            ? Self.noAccessibilityNote : Self.pageUnreadableNote
+        startSession(plan: ReadingPlan.make(text: text), from: 0, through: nil)
+    }
+
+    /// Services was used while its switch is off. Say so in Rawi's own banner
+    /// rather than as a system error, without cutting off a read in progress.
+    public func servicesTurnedOff() {
+        switch session.state {
+        case .loading, .reading, .paused, .pausedForDictation: note = Self.servicesOffMessage
+        case .idle, .finished, .failed: session.fail(.engine(Self.servicesOffMessage))
+        }
     }
 
     public func stop() {
         generation += 1
+        loadTask?.cancel()
+        loadTask = nil
         note = nil
         session.stop()
     }

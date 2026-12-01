@@ -33,6 +33,10 @@ public final class ReadingSession: ObservableObject {
     private var voice: SpeechVoice?
     /// A skip landed while dictation held the reader; speak from the new position when it ends.
     private var needsRestart = false
+    /// Dictation has the microphone, whatever state the reader is in. A reader
+    /// you paused yourself is not `.pausedForDictation`, but must not start
+    /// talking either.
+    private var dictating = false
 
     public init(engine: SpeechEngine, voiceFor: @escaping (ReadingLanguage) -> SpeechVoice?) {
         self.engine = engine
@@ -52,15 +56,21 @@ public final class ReadingSession: ObservableObject {
     }
 
     public func start(plan: ReadingPlan, from sentence: Int, onlyThat: Bool) {
+        start(plan: plan, from: sentence, through: onlyThat ? sentence : nil)
+    }
+
+    /// Reads from `sentence` through `last` (inclusive), or to the end when `last` is nil.
+    public func start(plan: ReadingPlan, from sentence: Int, through last: Int?) {
         cancelRun()
         guard !plan.sentences.isEmpty else { state = .failed(.nothingToRead); return }
         guard let voice = voiceFor(plan.language) else {
             state = .failed(.noVoice(plan.language)); return
         }
         let first = min(max(sentence, 0), plan.sentences.count - 1)
+        let end = min(max(last ?? plan.sentences.count - 1, first), plan.sentences.count - 1)
         self.plan = plan
         self.voice = voice
-        queue = onlyThat ? [first] : Array(first..<plan.sentences.count)
+        queue = Array(first...end)
         position = 0
         state = .reading
         run()
@@ -69,7 +79,9 @@ public final class ReadingSession: ObservableObject {
     public func togglePause() {
         switch state {
         case .reading: engine.pause(); state = .paused
-        case .paused: engine.resume(); state = .reading
+        case .paused:
+            // Resuming into the microphone: wait for dictation to end instead.
+            if dictating { state = .pausedForDictation } else { engine.resume(); state = .reading }
         default: break
         }
     }
@@ -101,6 +113,7 @@ public final class ReadingSession: ObservableObject {
     /// Dictation takes the microphone, and a reader talking over you is useless.
     /// A reader you paused yourself stays paused when dictation ends.
     public func setDictating(_ on: Bool) {
+        dictating = on
         if on, state == .reading {
             engine.pause(); state = .pausedForDictation
         } else if !on, state == .pausedForDictation {
@@ -144,6 +157,12 @@ public final class ReadingSession: ObservableObject {
     private func restart() {
         // cancelRunKeepingState() stops the engine, and stop() clears any pause.
         cancelRunKeepingState()
+        if dictating {
+            // Never into the microphone: speak from here when dictation ends.
+            needsRestart = true
+            state = .pausedForDictation
+            return
+        }
         state = .reading
         run()
     }
