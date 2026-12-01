@@ -1,0 +1,134 @@
+import Testing
+@testable import RawiCore
+
+@MainActor
+@Suite("Reading session") struct ReadingSessionTests {
+    let text = "One. Two. Three.\n\nFour. Five."
+    func make() -> (ReadingSession, FakeSpeechEngine, ReadingPlan) {
+        let engine = FakeSpeechEngine()
+        let session = ReadingSession(engine: engine) { language in
+            engine.voices.first { $0.language == language }
+        }
+        return (session, engine, ReadingPlan.make(text: text))
+    }
+
+    @Test("it reads sentence after sentence and then finishes") func readsThrough() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 3, onlyThat: false)
+        await settle()
+        #expect(s.state == .reading)
+        #expect(e.spoken == ["Four."])
+        e.finishCurrent(); await settle()
+        #expect(e.spoken == ["Four.", "Five."])
+        e.finishCurrent(); await settle()
+        #expect(s.state == .finished)
+    }
+
+    @Test("only-that reads one sentence and stops") func onlyThat() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 1, onlyThat: true)
+        await settle()
+        e.finishCurrent(); await settle()
+        #expect(e.spoken == ["Two."])
+        #expect(s.state == .finished)
+    }
+
+    @Test("starting from a sentence reads that one first and prepares the next") func prepareAhead() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 2, onlyThat: false)
+        await settle()
+        #expect(e.spoken == ["Three."])
+        #expect(e.prepared == ["Four."])
+    }
+
+    @Test("pause holds the engine and resume continues") func pauseResume() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        #expect(s.state == .paused)
+        #expect(e.paused)
+        s.togglePause()
+        #expect(s.state == .reading)
+        #expect(!e.paused)
+    }
+
+    @Test("next skips a sentence and previous goes back") func skip() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 1, onlyThat: false)
+        await settle()
+        s.next(unit: .sentence); await settle()
+        #expect(e.spoken.last == "Three.")
+        s.previous(unit: .sentence); await settle()
+        #expect(e.spoken.last == "Two.")
+    }
+
+    @Test("next by paragraph lands on the first sentence of the next paragraph") func skipParagraph() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.next(unit: .paragraph); await settle()
+        #expect(e.spoken.last == "Four.")
+    }
+
+    @Test("jumping outside the queue re-queues from there to the end") func jumpOutside() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 3, onlyThat: false)
+        await settle()
+        s.jump(toSentence: 0); await settle()
+        #expect(e.spoken.last == "One.")
+        #expect(s.queue == [0, 1, 2, 3, 4])
+    }
+
+    @Test("dictation pauses the reader and resumes it after") func dictation() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.setDictating(true)
+        #expect(s.state == .pausedForDictation)
+        #expect(e.paused)
+        s.setDictating(false)
+        #expect(s.state == .reading)
+        #expect(!e.paused)
+    }
+
+    @Test("dictation does not wake a reader the user paused") func dictationRespectsPause() async {
+        let (s, _, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.setDictating(true); s.setDictating(false)
+        #expect(s.state == .paused)
+    }
+
+    @Test("stop goes idle and silences the engine") func stop() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.stop()
+        #expect(s.state == .idle)
+        #expect(e.stopCount >= 1)
+    }
+
+    @Test("no voice for the language fails with a name for it") func noVoice() async {
+        let engine = FakeSpeechEngine()
+        let s = ReadingSession(engine: engine) { _ in nil }
+        s.start(plan: ReadingPlan.make(text: "هذا نص. وهذا آخر."), from: 0, onlyThat: false)
+        #expect(s.state == .failed(.noVoice(.arabic)))
+    }
+
+    @Test("an empty plan is nothing to read") func empty() async {
+        let (s, _, _) = make()
+        s.start(plan: ReadingPlan.make(text: " "), from: 0, onlyThat: false)
+        #expect(s.state == .failed(.nothingToRead))
+    }
+
+    @Test("speed applies from the next sentence") func speed() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.speed = 2
+        e.finishCurrent(); await settle()
+        #expect(e.speeds == [1, 2])
+    }
+}
