@@ -131,4 +131,55 @@ import Testing
         e.finishCurrent(); await settle()
         #expect(e.speeds == [1, 2])
     }
+
+    @Test("skipping during dictation stays quiet until dictation ends") func skipDuringDictation() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.setDictating(true)
+        let before = e.spoken
+        s.next(unit: .sentence); await settle()
+        #expect(s.state == .pausedForDictation)
+        #expect(e.spoken == before)
+        #expect(s.currentSentence == 1)
+        s.setDictating(false); await settle()
+        #expect(s.state == .reading)
+        #expect(e.spoken.last == "Two.")
+    }
+
+    @Test("jump does nothing when there is nothing to read") func jumpGuard() async {
+        let (s, e, plan) = make()
+        s.jump(toSentence: 0); await settle()
+        #expect(s.state == .idle)
+        #expect(e.spoken.isEmpty)
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.fail(.nothingToRead)
+        s.jump(toSentence: 1); await settle()
+        #expect(s.state == .failed(.nothingToRead))
+        #expect(e.spoken == ["One."])
+    }
+
+    @Test("clicking a sentence after finishing replays from there") func jumpAfterFinished() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 3, onlyThat: false)
+        await settle()
+        e.finishCurrent(); await settle()
+        e.finishCurrent(); await settle()
+        #expect(s.state == .finished)
+        s.jump(toSentence: 1); await settle()
+        #expect(s.state == .reading)
+        #expect(e.spoken.last == "Two.")
+    }
+
+    @Test("skipping out of a user pause releases the pause and speaks") func skipFromPause() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.next(unit: .sentence); await settle()
+        #expect(!e.paused)
+        #expect(s.state == .reading)
+        #expect(e.spoken.last == "Two.")
+    }
 }

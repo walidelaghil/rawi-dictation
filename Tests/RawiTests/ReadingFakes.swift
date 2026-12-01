@@ -9,6 +9,7 @@ final class FakeSpeechEngine: SpeechEngine {
     ]
     private(set) var spoken: [String] = []
     private(set) var speeds: [Double] = []
+    private(set) var voicesUsed: [SpeechVoice] = []
     private(set) var prepared: [String] = []
     private(set) var paused = false
     private(set) var stopCount = 0
@@ -17,7 +18,12 @@ final class FakeSpeechEngine: SpeechEngine {
     func speak(_ text: String, voice: SpeechVoice, speed: Double) async throws -> SpeechOutcome {
         spoken.append(text)
         speeds.append(speed)
-        return await withCheckedContinuation { continuation = $0 }
+        voicesUsed.append(voice)
+        return await withCheckedContinuation { new in
+            let old = continuation
+            continuation = new
+            old?.resume(returning: .stopped)
+        }
     }
     func prepare(_ text: String, voice: SpeechVoice) { prepared.append(text) }
     func pause() { paused = true }

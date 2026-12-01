@@ -31,6 +31,8 @@ public final class ReadingSession: ObservableObject {
     private var runID = 0
     private var task: Task<Void, Never>?
     private var voice: SpeechVoice?
+    /// A skip landed while dictation held the reader; speak from the new position when it ends.
+    private var needsRestart = false
 
     public init(engine: SpeechEngine, voiceFor: @escaping (ReadingLanguage) -> SpeechVoice?) {
         self.engine = engine
@@ -43,7 +45,11 @@ public final class ReadingSession: ObservableObject {
 
     public func begin() { cancelRun(); state = .loading }
 
-    public func fail(_ failure: ReadingFailure) { cancelRun(); state = .failed(failure) }
+    public func fail(_ failure: ReadingFailure) {
+        cancelRun()
+        plan = nil; queue = []; position = 0
+        state = .failed(failure)
+    }
 
     public func start(plan: ReadingPlan, from sentence: Int, onlyThat: Bool) {
         cancelRun()
@@ -73,13 +79,23 @@ public final class ReadingSession: ObservableObject {
 
     public func jump(toSentence index: Int) {
         guard let plan, index >= 0, index < plan.sentences.count else { return }
+        switch state {
+        case .reading, .paused, .pausedForDictation, .finished: break
+        default: return
+        }
         if let at = queue.firstIndex(of: index) {
             position = at
         } else {
             queue = Array(index..<plan.sentences.count)
             position = 0
         }
-        restart()
+        if state == .pausedForDictation {
+            // Silence the old sentence, but stay quiet until dictation ends.
+            cancelRunKeepingState()
+            needsRestart = true
+        } else {
+            restart()
+        }
     }
 
     /// Dictation takes the microphone, and a reader talking over you is useless.
@@ -88,7 +104,11 @@ public final class ReadingSession: ObservableObject {
         if on, state == .reading {
             engine.pause(); state = .pausedForDictation
         } else if !on, state == .pausedForDictation {
-            engine.resume(); state = .reading
+            if needsRestart {
+                restart()
+            } else {
+                engine.resume(); state = .reading
+            }
         }
     }
 
@@ -123,7 +143,9 @@ public final class ReadingSession: ObservableObject {
 
     private func restart() {
         cancelRunKeepingState()
-        if state == .paused || state == .pausedForDictation { state = .reading }
+        // stop() does not promise to clear a pause, so release it before speaking.
+        if state == .paused || state == .pausedForDictation { engine.resume() }
+        state = .reading
         run()
     }
 
@@ -164,6 +186,7 @@ public final class ReadingSession: ObservableObject {
 
     private func cancelRunKeepingState() {
         runID += 1
+        needsRestart = false
         task?.cancel()
         task = nil
         engine.stop()

@@ -26,6 +26,8 @@ public protocol SpeechEngine: AnyObject {
     func prepare(_ text: String, voice: SpeechVoice)
     func pause()
     func resume()
+    /// Cuts the current sentence short. It does not promise to clear a pause, so a
+    /// caller that paused must `resume()` after `stop()` before speaking again.
     func stop()
 }
 
