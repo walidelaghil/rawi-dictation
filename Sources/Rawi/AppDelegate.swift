@@ -450,7 +450,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// entry. The shortcut itself is bound in `startMonitoring`, with the others.
     private func wireReading() {
         let engine = AppleSpeechEngine()
-        reading = ReadingController(engine: engine, source: SystemTextSource()) { [weak self] in
+        // A dictation finishing mid-fallback would paste into a select-all; while
+        // dictation is busy the fallback stops before its next keystroke.
+        let source = SystemTextSource(canTouchKeyboard: { [weak self] in
+            !(self?.controller?.state.isBusy ?? false)
+        })
+        reading = ReadingController(engine: engine, source: source) { [weak self] in
             self?.config.reading ?? ReadingSettings()
         }
         readingIcon = ReadingIconWindow(controller: reading) { [weak self] in

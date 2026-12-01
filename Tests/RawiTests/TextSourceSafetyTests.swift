@@ -238,18 +238,26 @@ final class FakeDesk {
     var restores = 0
     var targeted = true
     var cancelled = false
+    var modifiersReleased = true
     var highlight: String? = "Beta"
     var page: String? = "Alpha. Beta."
     var copyLands = true
+    /// Per ⌘C, in order: lands after this many sleeps (0 = at once), nil = never.
+    /// Empty means `copyLands` decides for every copy.
+    var copyDelays: [Int?] = []
     var sleeps: [Duration] = []
-    var lateWatch: [String]?
+    var lateWatch: LateCopyExpectation?
     var onPress: ((ClipboardKey) -> Void)?
     private var selectedAll = false
+    private var copies = 0
+    private var inFlight: [(at: Int, value: String?)] = []
+
+    private func land(_ value: String?) { count += 1; clip = value }
 
     func reader() -> ClipboardReader {
         ClipboardReader(
             isCancelled: { self.cancelled },
-            waitForModifiers: { self.log.append("modifiers") },
+            waitForModifiers: { self.log.append("modifiers"); return self.modifiersReleased },
             changeCount: { self.count },
             currentString: { self.clip },
             stash: {
@@ -262,17 +270,24 @@ final class FakeDesk {
                 switch key {
                 case .selectAll: self.selectedAll = true
                 case .copy:
-                    if self.copyLands {
-                        self.count += 1
-                        self.clip = self.selectedAll ? self.page : self.highlight
-                    }
+                    let delay: Int? = self.copies < self.copyDelays.count
+                        ? self.copyDelays[self.copies] : (self.copyLands ? 0 : nil)
+                    self.copies += 1
+                    let value = self.selectedAll ? self.page : self.highlight
+                    if delay == 0 { self.land(value) }
+                    else if let delay { self.inFlight.append((self.sleeps.count + delay, value)) }
                 case .right: self.selectedAll = false
                 }
                 self.onPress?(key)
             },
             stillTargeted: { self.targeted },
-            sleep: { self.sleeps.append($0) },
-            watchLateCopy: { copied, _ in self.lateWatch = copied })
+            sleep: {
+                self.sleeps.append($0)
+                let due = self.inFlight.filter { $0.at <= self.sleeps.count }
+                self.inFlight.removeAll { $0.at <= self.sleeps.count }
+                for copy in due { self.land(copy.value) }
+            },
+            watchLateCopy: { expectation, _ in self.lateWatch = expectation })
     }
 }
 
@@ -285,7 +300,7 @@ final class FakeDesk {
         #expect(desk.log == ["modifiers", "selectAll", "copy", "right"])
         #expect(desk.restores == 1)
         #expect(desk.clip == "user's")
-        #expect(desk.lateWatch == ["Alpha. Beta."])
+        #expect(desk.lateWatch == LateCopyExpectation(copied: ["Alpha. Beta."]))
     }
 
     @Test("the highlight is copied first when asked") func highlight() async {
@@ -293,7 +308,8 @@ final class FakeDesk {
         let page = await desk.reader().read(copiesHighlight: true, collapses: true, selectedText: nil)
         #expect(page?.highlight == "Beta")
         #expect(desk.posted == [.copy, .selectAll, .copy, .right])
-        #expect(desk.lateWatch.map(Set.init) == Set(["Alpha. Beta.", "Beta"]))
+        #expect(desk.lateWatch.map { Set($0.copied) } == Set(["Alpha. Beta.", "Beta"]))
+        #expect(desk.lateWatch?.unseenCopies == 0)
     }
 
     @Test("a read-only page gets no arrow key") func noCollapse() async {
@@ -319,7 +335,8 @@ final class FakeDesk {
         desk.onPress = { _ in desk.cancelled = true }
         _ = await desk.reader().read(copiesHighlight: false, collapses: true, selectedText: nil)
         #expect(desk.posted == [.selectAll, .copy, .right])
-        #expect(desk.sleeps.filter { $0 == .milliseconds(20) }.count == 50)
+        // The page copy now gets 3 s (150 polls of 20 ms) before it counts as timed out.
+        #expect(desk.sleeps.filter { $0 == .milliseconds(20) }.count == 150)
         #expect(desk.sleeps.last == .milliseconds(150))
         #expect(desk.clip == "user's")
     }
@@ -352,4 +369,130 @@ final class FakeDesk {
         #expect(desk.restores == 1)
         #expect(desk.clip == "user's")
     }
+
+    // MARK: - Slow copies (Word, Pages, long documents)
+
+    @Test("the highlight copy gets 300 ms and the page copy 3 s") func timeouts() async {
+        let desk = FakeDesk()
+        desk.copyLands = false
+        _ = await desk.reader().read(copiesHighlight: true, collapses: false, selectedText: nil)
+        #expect(desk.sleeps.filter { $0 == .milliseconds(20) }.count == 15 + 150)
+    }
+
+    @Test("a page copy slower than the wait is still watched, and undone when it lands") func slowPageCopy() async throws {
+        let desk = FakeDesk()
+        desk.copyLands = false
+        let page = await desk.reader().read(copiesHighlight: false, collapses: true, selectedText: nil)
+        #expect(page == nil)
+        #expect(desk.restores == 0)
+        let watch = try #require(desk.lateWatch)
+        #expect(watch.unseenCopies == 1)
+        // Whatever lands first is ours: the user's clipboard comes back.
+        #expect(watch.isOurs("Alpha. Beta."))
+        #expect(watch.isOurs("anything at all"))
+    }
+
+    @Test("a late highlight copy landing in the page wait is not taken for the page") func lateHighlight() async {
+        let desk = FakeDesk()
+        // The highlight copy lands 5 polls into the page wait; the page copy 10 polls after ⌘A.
+        desk.copyDelays = [20, 10]
+        let page = await desk.reader().read(copiesHighlight: true, collapses: false, selectedText: nil)
+        #expect(page?.text == "Alpha. Beta.")
+        #expect(desk.clip == "user's")
+        #expect(desk.lateWatch?.unseenCopies == 0)
+    }
+
+    @Test("a highlight copy still out after the page landed is watched as part of the page") func highlightStillOut() async throws {
+        let desk = FakeDesk()
+        desk.copyDelays = [nil, 0]
+        let page = await desk.reader().read(copiesHighlight: true, collapses: false, selectedText: nil)
+        #expect(page?.text == "Alpha. Beta.")
+        let watch = try #require(desk.lateWatch)
+        #expect(watch.unseenCopies == 1)
+        #expect(watch.isOurs("Beta"))
+        #expect(!watch.isOurs("the user's own copy"))
+    }
+
+    // MARK: - Held modifiers and cancellation
+
+    @Test("modifiers still held after the cap: nothing is posted") func modifiersHeld() async {
+        let desk = FakeDesk()
+        desk.modifiersReleased = false
+        let page = await desk.reader().read(copiesHighlight: true, collapses: true, selectedText: nil)
+        #expect(page == nil)
+        #expect(desk.posted.isEmpty)
+        #expect(desk.restores == 0)
+        #expect(desk.lateWatch == nil)
+    }
+
+    @Test("cancelled while waiting for the modifiers: nothing is posted") func cancelledDuringModifiers() async {
+        let desk = FakeDesk()
+        let reader = desk.reader()
+        var r = reader
+        r.waitForModifiers = { desk.cancelled = true; return true }
+        let page = await r.read(copiesHighlight: false, collapses: true, selectedText: nil)
+        #expect(page == nil)
+        #expect(desk.posted.isEmpty)
+    }
 }
+
+@MainActor
+@Suite("Watching for a copy that lands late") struct LateCopyWatchTests {
+    final class Board {
+        var count = 0
+        var clip: String? = "user's"
+        var restores = 0
+        var script: [Int: String] = [:]
+        var polls = 0
+    }
+
+    func run(_ expectation: LateCopyExpectation, _ board: Board) async {
+        await LateCopyWatch.run(
+            expectation,
+            changeCount: { board.count },
+            currentString: { board.clip },
+            sleep: { _ in
+                board.polls += 1
+                if let value = board.script[board.polls] { board.count += 1; board.clip = value }
+            },
+            restore: { board.restores += 1; board.clip = "user's"; board.count += 1 })
+    }
+
+    @Test("an unseen page copy is undone on the first change") func unseen() async {
+        let board = Board(); board.script = [12: "Whole document"]
+        await run(LateCopyExpectation(unseenCopies: 1), board)
+        #expect(board.restores == 1)
+        #expect(board.clip == "user's")
+    }
+
+    @Test("two unseen copies are both undone") func twoUnseen() async {
+        let board = Board(); board.script = [3: "Beta", 9: "Whole document"]
+        await run(LateCopyExpectation(unseenCopies: 2), board)
+        #expect(board.restores == 2)
+        #expect(board.clip == "user's")
+    }
+
+    @Test("the user's own copy after ours is left alone") func usersCopy() async {
+        let board = Board(); board.script = [5: "Mine"]
+        await run(LateCopyExpectation(copied: ["Alpha."], unseenCopies: 1, pageText: "Alpha. Beta."), board)
+        #expect(board.restores == 0)
+        #expect(board.clip == "Mine")
+    }
+
+    @Test("the watch ends after about 3 s") func ends() async {
+        let board = Board()
+        await run(LateCopyExpectation(unseenCopies: 1), board)
+        #expect(board.polls == 30)
+        #expect(board.restores == 0)
+    }
+}
+
+@Suite("The keyboard is ours to touch") struct KeyboardOwnershipTests {
+    @Test("dictation busy: no keystrokes, even in the right app") func dictationBusy() {
+        #expect(!ClipboardFallbackPolicy.stillTargeted(startPID: 42, currentPID: 42, role: "AXTextArea",
+                                                       subrole: nil, canTouchKeyboard: false))
+        #expect(ClipboardFallbackPolicy.stillTargeted(startPID: 42, currentPID: 42, role: "AXTextArea",
+                                                      subrole: nil, canTouchKeyboard: true))
+    }
+}
+

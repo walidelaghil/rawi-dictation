@@ -89,9 +89,11 @@ enum ClipboardFallbackPolicy {
     }
 
     /// Keystrokes go to whichever app is in front, so before each one the app
-    /// that passed the gate must still be in front, focused on a text element.
-    static func stillTargeted(startPID: pid_t, currentPID: pid_t?, role: String?, subrole: String?) -> Bool {
-        guard currentPID == startPID else { return false }
+    /// that passed the gate must still be in front, focused on a text element,
+    /// and nothing else (a dictation about to paste) may be using the keyboard.
+    static func stillTargeted(startPID: pid_t, currentPID: pid_t?, role: String?, subrole: String?,
+                              canTouchKeyboard: Bool = true) -> Bool {
+        guard canTouchKeyboard, currentPID == startPID else { return false }
         return allows(role: role, subrole: subrole, isSelf: false)
     }
 
@@ -120,6 +122,56 @@ enum LateCopyPolicy {
     static func shouldRestoreAgain(currentString: String?, copiedStrings: [String]) -> Bool {
         guard let currentString else { return false }
         return copiedStrings.contains(currentString)
+    }
+}
+
+/// What a copy that lands after the reader is done would look like, so the
+/// watch can tell our own late copy from one the user made.
+struct LateCopyExpectation: Equatable, Sendable {
+    /// What our copies put on the clipboard.
+    var copied: [String] = []
+    /// ⌘C presses whose change was never seen: they may still land.
+    var unseenCopies = 0
+    /// Set when only the highlight copy is unseen: it would hold part of this page.
+    var pageText: String?
+
+    var needsWatch: Bool { !copied.isEmpty || unseenCopies > 0 }
+
+    func isOurs(_ current: String?) -> Bool {
+        // A page copy that never landed: we can't know its text, so the first
+        // change is taken as ours. Losing the user's clipboard is the worse mistake.
+        if unseenCopies > 0, pageText == nil { return true }
+        if LateCopyPolicy.shouldRestoreAgain(currentString: current, copiedStrings: copied) { return true }
+        if unseenCopies > 0, let pageText, let current, !current.isEmpty, pageText.contains(current) {
+            return true
+        }
+        return false
+    }
+}
+
+/// Runs after the reader has restored the clipboard, for about 3 s.
+@MainActor
+enum LateCopyWatch {
+    static func run(_ expectation: LateCopyExpectation,
+                    changeCount: () -> Int,
+                    currentString: () -> String?,
+                    sleep: (Duration) async -> Void = { await UncancellableSleep.sleep($0) },
+                    interval: Duration = .milliseconds(100),
+                    polls: Int = 30,
+                    restore: () -> Void) async {
+        guard expectation.needsWatch else { return }
+        var remaining = max(expectation.unseenCopies, 1)
+        var baseline = changeCount()
+        for _ in 0..<polls {
+            await sleep(interval)
+            guard changeCount() != baseline else { continue }
+            // The user copied something of their own: from now on it's theirs.
+            guard expectation.isOurs(currentString()) else { return }
+            restore()
+            remaining -= 1
+            if remaining == 0 { return }
+            baseline = changeCount()
+        }
     }
 }
 
@@ -204,7 +256,8 @@ enum ClipboardKey: Equatable, CustomStringConvertible {
 @MainActor
 struct ClipboardReader {
     var isCancelled: () -> Bool
-    var waitForModifiers: () async -> Void
+    /// True once the hotkey's modifiers are up; false if they are still held after the cap.
+    var waitForModifiers: () async -> Bool
     var changeCount: () -> Int
     var currentString: () -> String?
     /// Captures the clipboard and returns the closure that puts it back.
@@ -214,17 +267,23 @@ struct ClipboardReader {
     var stillTargeted: () -> Bool
     /// Must not be cancellable: it runs after keys have been posted.
     var sleep: (Duration) async -> Void
-    /// Watches for a copy that lands after the restore; gets what we copied and the restorer.
-    var watchLateCopy: (_ copied: [String], _ restore: @escaping () -> Void) -> Void
+    /// Watches for a copy that lands after the restore; gets what to expect and the restorer.
+    var watchLateCopy: (_ expectation: LateCopyExpectation, _ restore: @escaping () -> Void) -> Void
+
+    /// The highlight copy usually copies nothing (no selection on the page), so it
+    /// gets a short wait; a long document can take seconds to copy.
+    static let highlightTimeout: Duration = .milliseconds(300)
+    static let pageTimeout: Duration = .seconds(3)
 
     func read(copiesHighlight: Bool, collapses: Bool, selectedText: String?) async -> PageText? {
         // Last moment a cancel can stop us cleanly: nothing posted, nothing to restore.
         guard !isCancelled() else { return nil }
-        await waitForModifiers()
+        // ⌃⌥ still down would turn ⌘A into ⌃⌥⌘A; better not to read at all.
+        guard await waitForModifiers(), !isCancelled() else { return nil }
 
         let restore = stash()
         let startCount = changeCount()
-        var copied: [String] = []
+        var expectation = LateCopyExpectation()
         var posted = false
 
         // From here on, every exit puts the clipboard back if we moved it.
@@ -232,30 +291,48 @@ struct ClipboardReader {
             if ClipboardFallbackPolicy.needsRestore(startCount: startCount, endCount: changeCount()) {
                 restore()
             }
-            if posted { watchLateCopy(copied, restore) }
+            if posted { watchLateCopy(expectation, restore) }
             return result
         }
 
         // The highlight first: from AX if it gave it, else copy it when there is one.
         var highlight = (selectedText?.isEmpty ?? true) ? nil : selectedText
+        var highlightUnseen = false
         if copiesHighlight {
             guard stillTargeted() else { return finish(nil) }
             let before = changeCount()
             press(.copy); posted = true
-            if await PasteboardWait.change(from: before, changeCount: changeCount, sleep: sleep) {
+            if await PasteboardWait.change(from: before, changeCount: changeCount, sleep: sleep,
+                                           timeout: Self.highlightTimeout) {
                 highlight = currentString()
-                if let highlight { copied.append(highlight) }
+                if let highlight { expectation.copied.append(highlight) }
+            } else {
+                highlightUnseen = true
             }
         }
 
         // Baseline only after the first copy settled or timed out.
-        guard stillTargeted() else { return finish(nil) }
+        guard stillTargeted() else {
+            if highlightUnseen { expectation.unseenCopies = 1 }
+            return finish(nil)
+        }
         let beforeAll = changeCount()
         press(.selectAll); posted = true
         press(.copy)
-        let landed = await PasteboardWait.change(from: beforeAll, changeCount: changeCount, sleep: sleep)
+        let landed = await PasteboardWait.change(from: beforeAll, changeCount: changeCount, sleep: sleep,
+                                                 timeout: Self.pageTimeout)
+        if landed, highlightUnseen {
+            // That change may have been the late highlight copy, not the page:
+            // give the page a moment to land on top of it, and take the latest.
+            if await PasteboardWait.change(from: changeCount(), changeCount: changeCount, sleep: sleep,
+                                           timeout: Self.highlightTimeout) {
+                highlightUnseen = false
+            }
+        }
         let page = landed ? currentString() : nil
-        if let page { copied.append(page) }
+        if let page { expectation.copied.append(page) }
+        expectation.unseenCopies = (highlightUnseen ? 1 : 0) + (landed ? 0 : 1)
+        if highlightUnseen, landed { expectation.pageText = page }
 
         // Collapse the select-all to a caret so the next keystroke can't replace
         // the document — but only into the app we checked.
@@ -296,7 +373,13 @@ struct ClipboardReader {
 /// not be routed through here, so Services keep working with Accessibility off.
 @MainActor
 public final class SystemTextSource: TextSourcing {
-    public init() {}
+    /// False while something else owns the keyboard (a dictation about to paste):
+    /// the fallback then stops before its next keystroke.
+    private let canTouchKeyboard: @MainActor () -> Bool
+
+    public init(canTouchKeyboard: @escaping @MainActor () -> Bool = { true }) {
+        self.canTouchKeyboard = canTouchKeyboard
+    }
 
     public func readPage() async throws -> PageText {
         guard AXIsProcessTrusted() else { throw TextSourceError.noAccessibility }
@@ -338,7 +421,7 @@ public final class SystemTextSource: TextSourcing {
         return ClipboardReader(
             isCancelled: { Task.isCancelled },
             waitForModifiers: {
-                _ = await ModifierRelease.wait(flags: { CGEventSource.flagsState(.combinedSessionState) })
+                await ModifierRelease.wait(flags: { CGEventSource.flagsState(.combinedSessionState) })
             },
             changeCount: { pb.changeCount },
             currentString: { pb.string(forType: .string) },
@@ -360,23 +443,18 @@ public final class SystemTextSource: TextSourcing {
                     startPID: pid,
                     currentPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                     role: focused.flatMap { self.string($0, kAXRoleAttribute) },
-                    subrole: focused.flatMap { self.string($0, kAXSubroleAttribute) })
+                    subrole: focused.flatMap { self.string($0, kAXSubroleAttribute) },
+                    canTouchKeyboard: self.canTouchKeyboard())
             },
             sleep: { await UncancellableSleep.sleep($0) },
-            watchLateCopy: { copied, restore in
-                guard !copied.isEmpty else { return }
-                let baseline = pb.changeCount
+            watchLateCopy: { expectation, restore in
+                guard expectation.needsWatch else { return }
                 // An unstructured task: the reader's cancellation does not reach it.
                 Task { @MainActor in
-                    for _ in 0..<20 {
-                        await UncancellableSleep.sleep(.milliseconds(100))
-                        guard pb.changeCount != baseline else { continue }
-                        if LateCopyPolicy.shouldRestoreAgain(currentString: pb.string(forType: .string),
-                                                             copiedStrings: copied) {
-                            restore()
-                        }
-                        return
-                    }
+                    await LateCopyWatch.run(expectation,
+                                            changeCount: { pb.changeCount },
+                                            currentString: { pb.string(forType: .string) },
+                                            restore: restore)
                 }
             })
     }
