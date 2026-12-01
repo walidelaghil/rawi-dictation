@@ -11,8 +11,15 @@ public final class ReadingViewModel: ObservableObject {
     public var playSample: ((SpeechVoice) -> Void)?
     public var downloadNatural: (() -> Void)?
     public var openAccessibility: (() -> Void)?
+    public var openVoiceSettings: (() -> Void)?
     public var settings: SettingsViewModel?
     public init() {}
+
+    /// The permission can change while the screen is open elsewhere, so the view
+    /// re-reads it each time it appears.
+    public func refreshAccessibility() {
+        accessibilityGranted = Permissions.current().accessibility
+    }
 }
 
 struct ReadingView: View {
@@ -36,6 +43,7 @@ struct ReadingView: View {
             .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .background(c(.surface))
+        .onAppear { model.refreshAccessibility() }
     }
 
     // MARK: sections
@@ -98,6 +106,9 @@ struct ReadingView: View {
                     }
                 }
             }
+            if all.isEmpty {
+                missingVoice(language)
+            } else {
             RowGroup(appearance: settings.appearance, scrolls: false) {
                 ForEach(all, id: \.id) { voice in
                     Row(appearance: settings.appearance, selected: voice.name == selected) {
@@ -112,6 +123,7 @@ struct ReadingView: View {
                                 + Text(voice.isNatural ? "  Natural" : "  Apple")
                                     .font(.system(size: TypeScale.small)).foregroundStyle(c(.faint))
                             }.buttonStyle(.plain)
+                            .accessibilityAddTraits(voice.name == selected ? .isSelected : [])
                             Spacer()
                             Button { model.playSample?(voice) } label: {
                                 Text("Play sample").font(.system(size: TypeScale.small))
@@ -119,9 +131,33 @@ struct ReadingView: View {
                                     .background(RoundedRectangle(cornerRadius: Radius.control).fill(c(.surface))
                                         .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(c(.edge))))
                             }.buttonStyle(.plain)
+                            .accessibilityLabel("Play sample, \(voice.name)")
                         }
                     }
                 }
+            }
+            }
+        }
+    }
+
+    private func missingVoice(_ language: ReadingLanguage) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if language == .arabic {
+                Text("No Arabic voice installed.").font(.system(size: TypeScale.body))
+                    .foregroundStyle(c(.clay))
+                Text("Add one in System Settings, Accessibility, Spoken Content.")
+                    .font(.system(size: TypeScale.small)).foregroundStyle(c(.faint))
+                Button { model.openVoiceSettings?() } label: {
+                    Text("Open Settings").font(.system(size: TypeScale.small))
+                        .foregroundStyle(c(.bone)).padding(.horizontal, 11).padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: Radius.control).fill(c(.surface))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(c(.edge))))
+                }.buttonStyle(.plain)
+            } else {
+                Text("No English voice installed.").font(.system(size: TypeScale.body))
+                    .foregroundStyle(c(.bone))
+                Text("Add one in System Settings, Accessibility, Spoken Content.")
+                    .font(.system(size: TypeScale.small)).foregroundStyle(c(.faint))
             }
         }
     }
@@ -210,6 +246,7 @@ struct ReadingView: View {
                             .padding(.horizontal, 13).padding(.vertical, 6)
                             .background(RoundedRectangle(cornerRadius: Radius.control).fill(o.on ? c(.bone) : c(.raised)))
                     }.buttonStyle(.plain)
+                    .accessibilityAddTraits(o.on ? .isSelected : [])
                 }
             }
         }
@@ -223,7 +260,7 @@ struct ReadingView: View {
                 Text(help).font(.system(size: TypeScale.small)).foregroundStyle(c(.faint))
             }
             Spacer()
-            Toggle("", isOn: Binding(get: { settings.config.reading[keyPath: key] },
+            Toggle(title, isOn: Binding(get: { settings.config.reading[keyPath: key] },
                                      set: { settings.config.reading[keyPath: key] = $0; settings.save() }))
                 .labelsHidden().tint(c(.saffron))
         }

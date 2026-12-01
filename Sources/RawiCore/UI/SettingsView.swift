@@ -208,6 +208,16 @@ public final class SettingsViewModel: ObservableObject {
 
     public func clashes(_ key: Key) -> Bool { clashing.contains(key.label) }
 
+    /// The sentence under a clash. Read aloud is not listed on this screen, so
+    /// when it is involved the advice points at the screen that has it.
+    public static func clashAdvice(for labels: [String]) -> String {
+        let base = "\(labels.joined(separator: " and ")) are on the same combination, "
+                 + "so only one of them works. "
+        return base + (labels.contains(Key.read.label)
+                       ? "Change Read aloud on the Reading screen."
+                       : "Click either and press a different one.")
+    }
+
     /// Everything is written straight to `config.json`, which the running app is
     /// already watching — so a change here reaches the hotkeys and the providers
     /// through exactly the path a hand edit would take. No second mechanism.
@@ -380,9 +390,7 @@ public struct SettingsView: View {
                 }
 
                 if !model.clashing.isEmpty {
-                    Text("\(model.clashing.joined(separator: " and ")) are on the same "
-                       + "combination, so only one of them works. Click either and press "
-                       + "a different one.")
+                    Text(SettingsViewModel.clashAdvice(for: model.clashing))
                         .font(.system(size: TypeScale.small)).foregroundStyle(c(.clay))
                 }
             }

@@ -219,6 +219,21 @@ public enum Screen: String, CaseIterable {
         }
     }
 
+    /// The key that opens the screen at `index`, shared by the View menu and the
+    /// rail badge so they cannot disagree. ⌘1 to ⌘9 take the first nine screens;
+    /// the tenth takes ⌘0. Past that there is no key, so it is empty.
+    public static func shortcutKey(at index: Int) -> String {
+        switch index {
+        case 0..<9: return String(index + 1)
+        case 9: return "0"
+        default: return ""
+        }
+    }
+
+    static func shortcut(for screen: Screen) -> String {
+        shortcutKey(at: Screen.allCases.firstIndex(of: screen) ?? -1)
+    }
+
     /// The rail's sections. Nine flat rows read as a list to scan; three groups
     /// read as a place with a layout.
     static var groups: [(title: String?, items: [Screen])] { [
@@ -316,7 +331,7 @@ struct MainWindowView: View {
                 ForEach(group.items, id: \.self) { item in
                     Button { selection.go(item) } label: {
                         railRow(item.rawValue, symbol: item.symbol, selected: screen == item,
-                                shortcut: (Screen.allCases.firstIndex(of: item) ?? 0) + 1)
+                                shortcut: Screen.shortcut(for: item))
                     }
                     .buttonStyle(.plain)
                 }
@@ -345,16 +360,18 @@ struct MainWindowView: View {
     }
 
     private func railRow(_ title: String, symbol: String, selected: Bool,
-                         shortcut: Int) -> some View {
+                         shortcut: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: symbol).font(.system(size: TypeScale.heading))
             Text(title).font(.system(size: TypeScale.body, weight: selected ? .medium : .regular))
             Spacer()
             // The shortcut lives next to the thing it opens, which is how anyone
             // ever learns one.
-            Text("⌘\(shortcut)")
-                .font(.system(size: TypeScale.micro).monospaced())
-                .foregroundStyle(c(.muted))
+            if !shortcut.isEmpty {
+                Text("⌘\(shortcut)")
+                    .font(.system(size: TypeScale.micro).monospaced())
+                    .foregroundStyle(c(.muted))
+            }
         }
         .foregroundStyle(selected ? c(.bone) : c(.muted))
         .padding(.horizontal, 9).padding(.vertical, 7)

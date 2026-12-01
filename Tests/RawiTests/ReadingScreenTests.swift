@@ -11,9 +11,29 @@ import Foundation
         #expect(Screen.groups.last!.items == [.settings])
     }
 
-    @Test("Settings moves to ⌘10 and Reading takes ⌘9") func numbers() {
-        #expect((Screen.allCases.firstIndex(of: .reading) ?? 0) + 1 == 9)
-        #expect((Screen.allCases.firstIndex(of: .settings) ?? 0) + 1 == 10)
+    @Test("Reading takes ⌘9 and Settings takes ⌘0, through the one shared helper") func numbers() {
+        let reading = Screen.allCases.firstIndex(of: .reading) ?? -1
+        let settings = Screen.allCases.firstIndex(of: .settings) ?? -1
+        #expect(Screen.shortcutKey(at: reading) == "9")
+        #expect(Screen.shortcutKey(at: settings) == "0")
+        #expect(Screen.shortcutKey(at: 0) == "1")
+        #expect(Screen.shortcutKey(at: 8) == "9")
+        #expect(Screen.shortcutKey(at: 9) == "0")
+        #expect(Screen.shortcut(for: .settings) == "0")
+    }
+
+    @Test("the clash advice names Read aloud's own screen when it is involved") func clashAdvice() {
+        #expect(SettingsViewModel.clashAdvice(for: ["Dictate", "Cancel"])
+                .hasSuffix("Click either and press a different one."))
+        let read = SettingsViewModel.clashAdvice(for: ["Dictate", "Read aloud"])
+        #expect(read.contains("Change Read aloud on the Reading screen."))
+        #expect(!read.contains("Click either"))
+    }
+
+    @Test("the pending accessibility state can be re-read") func refresh() {
+        let model = ReadingViewModel()
+        model.refreshAccessibility()
+        #expect(model.accessibilityGranted == Permissions.current().accessibility)
     }
 
     @Test("the read key lives on the Reading screen, not in Settings' key list") func keyList() {

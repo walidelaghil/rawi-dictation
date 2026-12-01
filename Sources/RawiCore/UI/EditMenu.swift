@@ -68,7 +68,7 @@ public enum EditMenu {
             // left, so it takes ⌘0 rather than being dropped from the menu.
             for (index, screen) in Screen.allCases.enumerated() where index < 10 {
                 let item = NSMenuItem(title: screen.rawValue, action: screenAction,
-                                      keyEquivalent: index < 9 ? "\(index + 1)" : "0")
+                                      keyEquivalent: Screen.shortcutKey(at: index))
                 item.target = target
                 item.representedObject = screen.rawValue
                 view.addItem(item)

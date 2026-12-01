@@ -60,7 +60,7 @@ import AppKit
         for (index, screen) in Screen.allCases.enumerated() {
             let item = menu.items.first { $0.title == screen.rawValue }
             // ⌘1 to ⌘9, then ⌘0 for the tenth screen (Settings).
-            #expect(item?.keyEquivalent == (index < 9 ? "\(index + 1)" : "0"))
+            #expect(item?.keyEquivalent == Screen.shortcutKey(at: index))
             #expect(item?.keyEquivalentModifierMask == .command)
             #expect(item?.representedObject as? String == screen.rawValue)
         }
