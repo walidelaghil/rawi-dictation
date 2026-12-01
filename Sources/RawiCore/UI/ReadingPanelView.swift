@@ -22,6 +22,7 @@ struct ReadingPanelView: View {
                 Text("Reading").font(.system(size: TypeScale.heading, weight: .semibold)).foregroundStyle(p(.bone))
                 Text(left).font(.system(size: TypeScale.small)).foregroundStyle(p(.faint))
             }
+            speedRow
             if let plan, let index = session.currentSentence, index < plan.sentences.count {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("NOW READING").font(.system(size: TypeScale.micro, weight: .medium).monospaced())
@@ -49,6 +50,29 @@ struct ReadingPanelView: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.surface).strokeBorder(p(.edge))))
         // Arabic stays Arabic, right to left as written.
         .environment(\.layoutDirection, plan?.language == .arabic ? .rightToLeft : .leftToRight)
+    }
+
+    /// Speed, one tap per step, bound to the session (the next sentence uses it).
+    private var speedRow: some View {
+        HStack(spacing: 6) {
+            ForEach(ReadingIconStyle.speedChips(current: session.speed), id: \.speed) { chip in
+                Button { session.speed = chip.speed } label: {
+                    Text(chip.label).font(.system(size: TypeScale.small, weight: chip.selected ? .semibold : .regular)
+                        .monospacedDigit())
+                        .foregroundStyle(chip.selected ? p(.saffron) : p(.faint))
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(RoundedRectangle(cornerRadius: Radius.control)
+                            .fill(chip.selected ? p(.saffron).opacity(0.14) : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control)
+                            .strokeBorder(chip.selected ? p(.saffron).opacity(0.45) : p(.edge)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Speed \(chip.label)")
+                .accessibilityAddTraits(chip.selected ? .isSelected : [])
+            }
+        }
+        // Numbers read left to right even on an Arabic page.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func paragraphRow(plan: ReadingPlan, paragraph: Int, current: Int) -> some View {

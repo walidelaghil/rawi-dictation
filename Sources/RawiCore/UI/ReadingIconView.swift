@@ -91,6 +91,17 @@ public enum ReadingIconStyle {
         return min(max(next, range.lowerBound), range.upperBound)
     }
 
+    public struct SpeedChip: Equatable, Sendable {
+        public let speed: Double
+        public let label: String
+        public let selected: Bool
+    }
+
+    /// The panel's speed row: every step, the one in use marked.
+    public static func speedChips(current: Double) -> [SpeedChip] {
+        speedSteps.map { SpeedChip(speed: $0, label: speedLabel($0), selected: abs($0 - current) < 0.001) }
+    }
+
     public static func speedLabel(_ speed: Double) -> String {
         String(format: "%g", speed) + "×"
     }

@@ -26,6 +26,17 @@ public final class ReadingViewModel: ObservableObject {
     }
 }
 
+/// The Reading screen's words that carry a promise, kept where tests can read them.
+enum ReadingScreenText {
+    /// The Services entry is declared in the app's Info.plist, so Rawi can refuse
+    /// it but cannot remove it; only System Settings can.
+    static let servicesTitle = "Allow Read with Rawi from Services"
+    static let servicesHelp = "To hide it from the menu, turn it off in System Settings, Keyboard, "
+        + "Keyboard Shortcuts, Services."
+    /// In-place highlighting isn't built yet; a switch that does nothing stays hidden.
+    static let showsInAppHighlight = false
+}
+
 struct ReadingView: View {
     @ObservedObject var model: ReadingViewModel
     @ObservedObject var settings: SettingsViewModel
@@ -193,12 +204,13 @@ struct ReadingView: View {
                    \.showIcon)
             toggle("Open the follow-along panel automatically",
                    "Off by default. Always one click away from the icon's controls.", \.autoPanel)
-            toggle("Highlight in the app too",
-                   "Only in apps that let Rawi see their text. The panel never depends on it.", \.inAppHighlight)
+            if ReadingScreenText.showsInAppHighlight {
+                toggle("Highlight in the app too",
+                       "Only in apps that let Rawi see their text. The panel never depends on it.", \.inAppHighlight)
+            }
             toggle("Pause while I dictate",
                    "Holding the dictate key pauses the reader and resumes it after.", \.pauseWhileDictating)
-            toggle("Show Read with Rawi in right-click Services",
-                   "Appears under right-click, Services, for any selected text.", \.servicesItem)
+            toggle(ReadingScreenText.servicesTitle, ReadingScreenText.servicesHelp, \.servicesItem)
         }
     }
 

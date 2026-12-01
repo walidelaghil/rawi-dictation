@@ -552,7 +552,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func readSelection(_ pboard: NSPasteboard, userData: String,
                              error: AutoreleasingUnsafeMutablePointer<NSString>) {
         guard config.reading.servicesItem else {
-            error.pointee = "Read with Rawi is turned off on the Reading screen." as NSString
+            // Rawi's own banner, not a system error alert: the entry stays in the
+            // menu (it is in Info.plist), so say where it is switched off.
+            reading?.servicesTurnedOff()
             return
         }
         guard let text = pboard.string(forType: .string),

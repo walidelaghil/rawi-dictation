@@ -59,3 +59,26 @@ import Foundation
         #expect(model.config.readHotkey == "ctrl+option+y")
     }
 }
+
+@Suite("Reading screen copy and panel speed") struct ReadingScreenCopyTests {
+    @Test("the Services switch says what it can do, and where to hide the entry") func servicesCopy() {
+        #expect(ReadingScreenText.servicesTitle == "Allow Read with Rawi from Services")
+        #expect(ReadingScreenText.servicesHelp
+                == "To hide it from the menu, turn it off in System Settings, Keyboard, Keyboard Shortcuts, Services.")
+    }
+
+    @Test("the in-app highlight switch is hidden until in-place highlight exists") func inAppHidden() {
+        #expect(!ReadingScreenText.showsInAppHighlight)
+    }
+
+    @Test("the panel offers every speed step, the current one marked") func speedChips() {
+        let chips = ReadingIconStyle.speedChips(current: 1.5)
+        #expect(chips.map(\.speed) == [0.75, 1, 1.25, 1.5, 2, 3])
+        #expect(chips.map(\.label) == ["0.75×", "1×", "1.25×", "1.5×", "2×", "3×"])
+        #expect(chips.filter(\.selected).map(\.speed) == [1.5])
+    }
+
+    @Test("a speed between steps marks none") func speedBetween() {
+        #expect(ReadingIconStyle.speedChips(current: 1.1).allSatisfy { !$0.selected })
+    }
+}
