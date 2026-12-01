@@ -29,6 +29,32 @@ import Testing
                                   plan: ReadingPlan.make(text: "Alpha one."), mode: .toEnd)
         #expect(s.onlyHighlight)
         #expect(s.note == "Reading only your highlight. Rawi couldn’t find it on the page.")
+        // The highlight itself is what gets read, not the page's first sentence.
+        #expect(s.highlightText == "Elsewhere text.")
+    }
+
+    @Test("'only itself' covers every sentence the highlight spans") func onlySpan() {
+        let s = start("Beta two. Gamma", mode: .only)
+        #expect(s.sentence == 1)
+        #expect(s.last == 2)
+        #expect(s.highlightText == nil)
+    }
+
+    @Test("'only itself' on one sentence ends at that sentence") func onlyOne() {
+        let s = start("Beta two.", mode: .only)
+        #expect(s.sentence == 1)
+        #expect(s.last == 1)
+    }
+
+    @Test("reading on from a highlight has no end") func toEndNoLast() {
+        #expect(start("Beta two. Gamma").last == nil)
+    }
+
+    @Test("a highlight whose spaces differ from the page is still found") func nbspPage() {
+        let text = "Alpha one. Beta\u{00A0}two. Gamma three."
+        let s = PageStarter.start(page: PageText(text: text, highlight: "Beta two.", highlightHint: nil),
+                                  plan: ReadingPlan.make(text: text), mode: .toEnd)
+        #expect(s == PageStart(sentence: 1, onlyHighlight: false, note: nil))
     }
 
     @Test("a repeated sentence says which one Rawi took") func ambiguous() {

@@ -23,13 +23,22 @@ public struct PageStart: Equatable, Sendable {
     public let sentence: Int
     public let onlyHighlight: Bool
     public let note: String?
+    /// With "only itself", the last sentence the highlight reaches; nil reads to the end.
+    public let last: Int?
+    /// Set when the highlight is not on the page: read this text on its own
+    /// instead of the page.
+    public let highlightText: String?
 
-    public init(sentence: Int, onlyHighlight: Bool, note: String?) {
+    public init(sentence: Int, onlyHighlight: Bool, note: String?,
+                last: Int? = nil, highlightText: String? = nil) {
         self.sentence = sentence; self.onlyHighlight = onlyHighlight; self.note = note
+        self.last = last; self.highlightText = highlightText
     }
 }
 
 public enum PageStarter {
+    public static let notFoundNote = "Reading only your highlight. Rawi couldn’t find it on the page."
+
     public static func start(page: PageText, plan: ReadingPlan, mode: ReadingHighlightMode) -> PageStart {
         guard let raw = page.highlight else {
             return PageStart(sentence: 0, onlyHighlight: false, note: nil)
@@ -44,13 +53,17 @@ public enum PageStarter {
         let hint = page.highlightHint.map { $0 + leading }
         guard let match = HighlightLocator.locate(highlight, in: page.text, hint: hint),
               let sentence = plan.sentenceIndex(atOrAfter: match.offset) else {
-            return PageStart(sentence: 0, onlyHighlight: true,
-                             note: "Reading only your highlight. Rawi couldn’t find it on the page.")
+            return PageStart(sentence: 0, onlyHighlight: true, note: notFoundNote, highlightText: highlight)
         }
+        // "Only itself" reads every sentence the highlight touches, not just the first.
+        let last = mode == .only
+            ? max(sentence, plan.sentenceIndex(atOrAfter: max(match.end - 1, match.offset)) ?? sentence)
+            : nil
         return PageStart(sentence: sentence, onlyHighlight: mode == .only,
                          note: match.ambiguous
                             ? "That sentence appears more than once. Rawi started at the first."
-                            : nil)
+                            : nil,
+                         last: last)
     }
 }
 

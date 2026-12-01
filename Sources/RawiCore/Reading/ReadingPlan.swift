@@ -34,28 +34,66 @@ public struct ReadingPlan: Equatable, Sendable {
         sentences.firstIndex { $0.range.upperBound > offset }
     }
 
+    /// A short line with no closing mark, like a heading or a list item, stands alone.
+    static let headingWordLimit = 6
+
+    /// Lines are not sentences. A single line break is a soft wrap (a PDF, a
+    /// plain-text mail, a terminal) and reads as a space, unless the line before
+    /// it ends a sentence or is a heading. Two or more breaks start a paragraph.
     public static func make(text: String) -> ReadingPlan {
         let chars = Array(text)
         var sentences: [ReadingSentence] = []
         var paragraph = 0
         var start = 0
+        var lineStart = 0
 
         func flush(end: Int) {
             var s = start, e = end
             while s < e, chars[s].isWhitespace { s += 1 }
             while e > s, chars[e - 1].isWhitespace { e -= 1 }
             if s < e {
-                sentences.append(ReadingSentence(text: String(chars[s..<e]),
-                                                 paragraph: paragraph, range: s..<e))
+                // A soft wrap inside the sentence is read as a space; one Character
+                // for one, so the range still maps back to the source.
+                let spoken = String(chars[s..<e].map { $0.isNewline ? " " : $0 })
+                sentences.append(ReadingSentence(text: spoken, paragraph: paragraph, range: s..<e))
             }
+        }
+
+        func endsSentence(_ line: ArraySlice<Character>) -> Bool {
+            var e = line.endIndex
+            while e > line.startIndex, line[e - 1].isWhitespace { e -= 1 }
+            while e > line.startIndex, closers.contains(line[e - 1]) { e -= 1 }
+            return e > line.startIndex && terminators.contains(line[e - 1])
+        }
+
+        /// The pending sentence began on this line and the line is short: a heading.
+        func isHeading(lineEnd: Int) -> Bool {
+            var s = start
+            while s < lineEnd, chars[s].isWhitespace { s += 1 }
+            guard s >= lineStart else { return false }
+            let words = chars[lineStart..<lineEnd].split(whereSeparator: \.isWhitespace)
+            return words.count <= headingWordLimit
         }
 
         var i = 0
         while i < chars.count {
             let ch = chars[i]
             if ch.isNewline {
+                var k = i, breaks = 0
+                while k < chars.count, chars[k].isWhitespace {
+                    if chars[k].isNewline { breaks += 1 }
+                    k += 1
+                }
+                let soft = breaks == 1 && k < chars.count
+                    && !endsSentence(chars[lineStart..<i]) && !isHeading(lineEnd: i)
+                if soft {
+                    lineStart = k
+                    i = k
+                    continue
+                }
                 flush(end: i)
                 start = i + 1
+                lineStart = i + 1
                 if let last = sentences.last, last.paragraph == paragraph { paragraph += 1 }
                 i += 1
                 continue
