@@ -30,6 +30,7 @@ final class FakeSpeechEngine: SpeechEngine {
     func resume() { paused = false }
     func stop() {
         stopCount += 1
+        paused = false
         let c = continuation; continuation = nil
         c?.resume(returning: .stopped)
     }

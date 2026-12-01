@@ -182,4 +182,50 @@ import Testing
         #expect(s.state == .reading)
         #expect(e.spoken.last == "Two.")
     }
+
+    @Test("a new read after a pause is not silent") func startAfterPause() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.start(plan: plan, from: 3, onlyThat: false); await settle()
+        #expect(!e.paused)
+        #expect(s.state == .reading)
+        #expect(e.spoken.last == "Four.")
+    }
+
+    @Test("pause, stop, then a new read speaks") func stopAfterPause() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.stop()
+        s.start(plan: plan, from: 1, onlyThat: false); await settle()
+        #expect(!e.paused)
+        #expect(e.spoken.last == "Two.")
+    }
+
+    @Test("jumping out of a user pause still speaks") func jumpFromPause() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 0, onlyThat: false)
+        await settle()
+        s.togglePause()
+        s.jump(toSentence: 4); await settle()
+        #expect(!e.paused)
+        #expect(s.state == .reading)
+        #expect(e.spoken.last == "Five.")
+    }
+
+    @Test("skipping past the end during dictation, then clicking a sentence, speaks") func dictationSkipPastEndThenJump() async {
+        let (s, e, plan) = make()
+        s.start(plan: plan, from: 3, onlyThat: false)
+        await settle()
+        s.setDictating(true)
+        s.next(unit: .paragraph); await settle()
+        #expect(s.state == .finished)
+        s.jump(toSentence: 0); await settle()
+        #expect(!e.paused)
+        #expect(s.state == .reading)
+        #expect(e.spoken.last == "One.")
+    }
 }

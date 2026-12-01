@@ -142,9 +142,8 @@ public final class ReadingSession: ObservableObject {
     }
 
     private func restart() {
+        // cancelRunKeepingState() stops the engine, and stop() clears any pause.
         cancelRunKeepingState()
-        // stop() does not promise to clear a pause, so release it before speaking.
-        if state == .paused || state == .pausedForDictation { engine.resume() }
         state = .reading
         run()
     }

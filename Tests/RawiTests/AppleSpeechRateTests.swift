@@ -14,4 +14,13 @@ import AVFoundation
         #expect(AppleSpeechEngine.rate(forSpeed: 3) <= AVSpeechUtteranceMaximumSpeechRate)
         #expect(AppleSpeechEngine.rate(forSpeed: 0.01) >= AVSpeechUtteranceMinimumSpeechRate)
     }
+    @Test("3x lands exactly on the top of the range") func top() {
+        #expect(AppleSpeechEngine.rate(forSpeed: 3) == AVSpeechUtteranceMaximumSpeechRate)
+    }
+    @Test("speed 0, below zero or NaN reads at 1x") func nonsense() {
+        #expect(AppleSpeechEngine.rate(forSpeed: 0) == AVSpeechUtteranceDefaultSpeechRate)
+        #expect(AppleSpeechEngine.rate(forSpeed: -1) == AVSpeechUtteranceDefaultSpeechRate)
+        #expect(AppleSpeechEngine.rate(forSpeed: .nan) == AVSpeechUtteranceDefaultSpeechRate)
+        #expect(AppleSpeechEngine.rate(forSpeed: 0) >= AVSpeechUtteranceMinimumSpeechRate)
+    }
 }
