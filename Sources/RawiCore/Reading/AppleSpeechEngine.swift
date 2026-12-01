@@ -1,7 +1,14 @@
 import AVFoundation
 
-public enum SpeechEngineError: Error, Equatable {
+public enum SpeechEngineError: Error, Equatable, LocalizedError {
     case voiceUnavailable(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .voiceUnavailable:
+            "The chosen voice isn’t installed any more. Pick another voice on the Reading screen."
+        }
+    }
 }
 
 /// What AppleSpeechEngine needs from a synthesizer. The real one is
@@ -25,6 +32,11 @@ public final class AppleSpeechEngine: SpeechEngine {
     /// Every sentence still waiting for its outcome, keyed by its utterance. The
     /// utterance is kept so its identity cannot be reused while it is pending.
     private var pending: [ObjectIdentifier: (AVSpeechUtterance, CheckedContinuation<SpeechOutcome, Never>)] = [:]
+    /// The real synthesizer ignores a pause while it is idle (before the first
+    /// sentence, or between two), so the engine remembers it and holds the next
+    /// sentence back until resume.
+    private var pauseRequested = false
+    private var held: AVSpeechUtterance?
 
     public convenience init() {
         self.init(driver: AVSynthesizerDriver())
@@ -95,18 +107,34 @@ public final class AppleSpeechEngine: SpeechEngine {
         utterance.rate = Self.rate(forSpeed: speed)
         return await withCheckedContinuation { continuation in
             pending[ObjectIdentifier(utterance)] = (utterance, continuation)
-            driver.speak(utterance)
+            if pauseRequested { held = utterance } else { driver.speak(utterance) }
         }
     }
 
     // `.word` followed quickly by continueSpeaking leaves the synthesizer paused for
     // good on macOS 26; `.immediate` does not.
-    public func pause() { driver.pause(at: .immediate) }
-    public func resume() { driver.continueSpeaking() }
+    public func pause() {
+        pauseRequested = true
+        driver.pause(at: .immediate)
+    }
+
+    public func resume() {
+        pauseRequested = false
+        if let utterance = held {
+            held = nil
+            if driver.isPaused { driver.continueSpeaking() }
+            driver.speak(utterance)
+        } else {
+            driver.continueSpeaking()
+        }
+    }
 
     /// Resolves every waiting sentence as stopped right away (the synthesizer's own
     /// callback comes later, if at all), then silences it and clears any pause.
+    /// A held sentence is among the waiting ones and is dropped.
     public func stop() {
+        pauseRequested = false
+        held = nil
         let waiting = pending.values.map(\.1)
         pending.removeAll()
         for continuation in waiting { continuation.resume(returning: .stopped) }
@@ -132,13 +160,27 @@ final class AVSynthesizerDriver: NSObject, SynthesizerDriving, AVSpeechSynthesiz
     func continueSpeaking() { synthesizer.continueSpeaking() }
     func stop() { synthesizer.stopSpeaking(at: .immediate) }
 
-    // The delegate calls arrive on the main thread.
+    // Nothing promises these arrive on the main thread, so they hop there. Each
+    // names its utterance, so a callback that arrives a turn later still resolves
+    // the right sentence.
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        MainActor.assumeIsolated { self.onEvent?(id, .finished) }
+        MainHop.run { self.onEvent?(id, .finished) }
     }
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
-        MainActor.assumeIsolated { self.onEvent?(id, .stopped) }
+        MainHop.run { self.onEvent?(id, .stopped) }
+    }
+}
+
+/// Runs `body` on the main actor: at once when already on the main thread,
+/// otherwise on the next turn of the main queue.
+enum MainHop {
+    static func run(_ body: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { body() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { body() } }
+        }
     }
 }

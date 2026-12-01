@@ -118,6 +118,87 @@ final class FakeSynthesizer: SynthesizerDriving {
     }
 }
 
+@MainActor
+@Suite("Apple speech engine: a pause while nothing is speaking") struct AppleSpeechEnginePauseTests {
+    let voice = SpeechVoice(id: "test", name: "Test", language: .english, isNatural: false)
+
+    func make() -> (AppleSpeechEngine, FakeSynthesizer) {
+        let driver = FakeSynthesizer()
+        return (AppleSpeechEngine(driver: driver, voiceLookup: { _ in AVSpeechSynthesisVoice() }), driver)
+    }
+
+    @Test("a pause before the first sentence holds it until resume") func pauseBeforeFirst() async {
+        let (engine, driver) = make()
+        engine.pause()
+        var outcome: SpeechOutcome?
+        Task { outcome = try await engine.speak("One.", voice: voice, speed: 1) }
+        await settle()
+        #expect(driver.spoken.isEmpty)
+        engine.resume()
+        #expect(driver.spoken.count == 1)
+        driver.deliver(driver.spoken[0], .finished)
+        await settle()
+        #expect(outcome == .finished)
+    }
+
+    @Test("a pause between sentences holds the next one") func pauseInGap() async {
+        let (engine, driver) = make()
+        Task { _ = try await engine.speak("One.", voice: voice, speed: 1) }
+        await settle()
+        driver.deliver(driver.spoken[0], .finished)
+        await settle()
+        engine.pause()
+        Task { _ = try await engine.speak("Two.", voice: voice, speed: 1) }
+        await settle()
+        #expect(driver.spoken.count == 1)
+        engine.resume()
+        #expect(driver.spoken.count == 2)
+    }
+
+    @Test("stop drops a held sentence and clears the pause") func stopDropsHeld() async {
+        let (engine, driver) = make()
+        engine.pause()
+        var first: SpeechOutcome?
+        Task { first = try await engine.speak("One.", voice: voice, speed: 1) }
+        await settle()
+        engine.stop()
+        await settle()
+        #expect(first == .stopped)
+        engine.resume()
+        #expect(driver.spoken.isEmpty)
+        Task { _ = try await engine.speak("Two.", voice: voice, speed: 1) }
+        await settle()
+        #expect(driver.spoken.count == 1)
+    }
+
+    @Test("an unknown voice has a message a person can read") func readableError() {
+        let message = SpeechEngineError.voiceUnavailable("com.apple.voice.majed").localizedDescription
+        #expect(message.contains("voice"))
+        #expect(!message.contains("operation couldn"))
+    }
+}
+
+@Suite("Synthesizer callbacks reach the main actor") struct MainHopTests {
+    @Test("a callback from a background thread runs on the main thread") func background() async {
+        let ranOnMain = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            DispatchQueue.global().async {
+                MainHop.run { c.resume(returning: Thread.isMainThread) }
+            }
+        }
+        #expect(ranOnMain)
+    }
+
+    @Test("a callback on the main thread runs right away") func main() async {
+        let ran = await MainActor.run { () -> Bool in
+            final class Box: @unchecked Sendable { var ran = false }
+            let box = Box()
+            MainHop.run { box.ran = true }
+            return box.ran
+        }
+        #expect(ran)
+    }
+}
+
 @Suite("Apple voice list") struct AppleVoiceListTests {
     typealias C = AppleSpeechEngine.VoiceCandidate
 
