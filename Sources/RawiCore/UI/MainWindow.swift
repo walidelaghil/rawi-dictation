@@ -32,6 +32,7 @@ public final class MainWindow: NSObject, NSWindowDelegate {
         set { setup.onOpen = newValue }
     }
     public let settings: SettingsViewModel
+    public let reading = ReadingViewModel()
 
     public init(store: HistoryStore, vocabularyStore: VocabularyStore,
                 destinationStore: DestinationStore, transformStore: TransformStore,
@@ -46,6 +47,7 @@ public final class MainWindow: NSObject, NSWindowDelegate {
         self.insights = InsightsViewModel(store: store)
         self.settings = SettingsViewModel()
         super.init()
+        reading.settings = settings
         model.undo = undo; destinations.undo = undo
         transforms.undo = undo; commands.undo = undo
         home.onShowHistory = { [weak self] in self?.selected = .history }
@@ -127,7 +129,7 @@ public final class MainWindow: NSObject, NSWindowDelegate {
     public func testRootView() -> some View {
         MainWindowView(home: home, history: model, vocabulary: vocabulary, destinations: destinations,
                        transforms: transforms, commands: commands, insights: insights,
-                       settings: settings, selection: selection, setup: setup, undo: undo)
+                       settings: settings, reading: reading, selection: selection, setup: setup, undo: undo)
     }
 
     public func close() { window?.close() }
@@ -148,7 +150,7 @@ public final class MainWindow: NSObject, NSWindowDelegate {
             rootView: MainWindowView(home: home, history: model, vocabulary: vocabulary,
                                      destinations: destinations, transforms: transforms,
                                      commands: commands, insights: insights, settings: settings,
-                                     selection: selection, setup: setup, undo: undo))
+                                     reading: reading, selection: selection, setup: setup, undo: undo))
         // A screen's content must never resize the window: a tall screen used to
         // push the window past the bottom of the display. Scroll instead.
         hosting.sizingOptions = []
@@ -199,6 +201,7 @@ public enum Screen: String, CaseIterable {
     case transforms = "Transforms"
     case commands = "Commands"
     case destinations = "Destinations"
+    case reading = "Reading"
     case settings = "Settings"
 
     var symbol: String {
@@ -211,6 +214,7 @@ public enum Screen: String, CaseIterable {
         case .transforms: "wand.and.sparkles"
         case .commands: "bolt"
         case .destinations: "scope"
+        case .reading: "waveform"
         case .settings: "gearshape"
         }
     }
@@ -219,7 +223,7 @@ public enum Screen: String, CaseIterable {
     /// read as a place with a layout.
     static var groups: [(title: String?, items: [Screen])] { [
         (nil, [.home, .history, .insights]),
-        ("Customize", [.dictionary, .snippets, .transforms, .commands, .destinations]),
+        ("Customize", [.dictionary, .snippets, .transforms, .commands, .destinations, .reading]),
         (nil, [.settings]),
     ] }
 }
@@ -233,6 +237,7 @@ struct MainWindowView: View {
     @ObservedObject var commands: CommandsViewModel
     @ObservedObject var insights: InsightsViewModel
     @ObservedObject var settings: SettingsViewModel
+    @ObservedObject var reading: ReadingViewModel
     @ObservedObject var selection: ScreenSelection
     @ObservedObject var setup: SetupChecklistModel
     @ObservedObject var undo: UndoCenter
@@ -255,6 +260,7 @@ struct MainWindowView: View {
             case .dictionary: DictionaryScreen(model: vocabulary)
             case .snippets: SnippetsScreen(model: vocabulary)
             case .destinations: DestinationsView(model: destinations)
+            case .reading: ReadingView(model: reading, settings: settings)
             case .settings:
                 SettingsView(model: settings)
                     .overlay(alignment: .topTrailing) { backLink }

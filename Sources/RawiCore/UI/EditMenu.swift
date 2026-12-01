@@ -64,9 +64,11 @@ public enum EditMenu {
             find.target = target
             view.addItem(find)
             view.addItem(.separator())
-            for (index, screen) in Screen.allCases.enumerated() where index < 9 {
+            // ⌘1 to ⌘9 take the first nine screens. A tenth has no single digit
+            // left, so it takes ⌘0 rather than being dropped from the menu.
+            for (index, screen) in Screen.allCases.enumerated() where index < 10 {
                 let item = NSMenuItem(title: screen.rawValue, action: screenAction,
-                                      keyEquivalent: "\(index + 1)")
+                                      keyEquivalent: index < 9 ? "\(index + 1)" : "0")
                 item.target = target
                 item.representedObject = screen.rawValue
                 view.addItem(item)

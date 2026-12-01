@@ -43,7 +43,10 @@ public final class SettingsViewModel: ObservableObject {
     /// Which keys exist, in the order the screen lists them. The label is what a
     /// clash is reported against, so it is the user's word for the key.
     public enum Key: String, CaseIterable {
-        case dictate, transform, command, cancel
+        case dictate, transform, command, cancel, read
+
+        /// The keys the Settings screen lists. Read aloud has its own screen.
+        public static var settingsKeys: [Key] { allCases.filter { $0 != .read } }
 
         public var label: String {
             switch self {
@@ -51,6 +54,7 @@ public final class SettingsViewModel: ObservableObject {
             case .transform: "Transform clipboard"
             case .command: "Speak a command"
             case .cancel: "Cancel"
+            case .read: "Read aloud"
             }
         }
 
@@ -60,6 +64,7 @@ public final class SettingsViewModel: ObservableObject {
             case .transform: "Hold, say what to do with the clipboard."
             case .command: "Hold, say a command. Nothing is typed."
             case .cancel: "Drops a recording, or stops work already running."
+            case .read: "Reads the page, or from your highlight. Press again to pause."
             }
         }
     }
@@ -119,6 +124,7 @@ public final class SettingsViewModel: ObservableObject {
         case .transform: config.transformHotkey
         case .command: config.commandHotkey
         case .cancel: config.cancelHotkey
+        case .read: config.readHotkey
         }
     }
 
@@ -185,6 +191,7 @@ public final class SettingsViewModel: ObservableObject {
         case .transform: config.transformHotkey = raw
         case .command: config.commandHotkey = raw
         case .cancel: config.cancelHotkey = raw
+        case .read: config.readHotkey = raw
         }
         save()
     }
@@ -300,7 +307,7 @@ public struct SettingsView: View {
         section("Keys", "Click a shortcut and press the combination you want. "
                       + "Carbon hotkeys need no permission but must include a modifier.") {
             VStack(alignment: .leading, spacing: 9) {
-                ForEach(SettingsViewModel.Key.allCases, id: \.self) { key in
+                ForEach(SettingsViewModel.Key.settingsKeys, id: \.self) { key in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(key.label).font(.system(size: TypeScale.body))
