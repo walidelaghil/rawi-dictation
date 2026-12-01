@@ -32,5 +32,24 @@
 	<string>Rawi records your voice while you hold the dictation hotkey, so it can transcribe it to text.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Rawi adds a reminder when you say a command that asks for one. It never reads your existing reminders.</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Read with Rawi</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>readSelection</string>
+			<key>NSPortName</key>
+			<string>Rawi</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

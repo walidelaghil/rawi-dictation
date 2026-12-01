@@ -42,6 +42,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Its own pattern: a transform hold must not be read as the second tap of a
     /// dictation, and vice versa.
     private var commandMonitor: CarbonHotkeyMonitor?
+    /// Read aloud, on its own Carbon registration like transform and command.
+    private var readMonitor: CarbonHotkeyMonitor?
+    private var reading: ReadingController!
+    private var readingIcon: ReadingIconWindow!
+    /// Speaks the Reading screen's samples. Its own engine, so a sample never
+    /// cuts into a read in progress.
+    private var sampleEngine: AppleSpeechEngine?
+    /// Esc stops a read. A global monitor only observes, so Esc still reaches the
+    /// app in front; it needs Accessibility and receives nothing without it.
+    private var escMonitor: Any?
     private var commandTapPattern = TapPattern(doubleTapWindow: .milliseconds(350),
                                                minHold: .milliseconds(250))
     private var transformTapPattern = TapPattern(doubleTapWindow: .milliseconds(350),
@@ -155,6 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             let status = await SetupStatus.current(config: self.config)
             let checklist = SetupChecklist.make(status: status, config: self.config)
+            self.syncEscMonitor()
+            self.mainWindow.reading.refreshAccessibility()
             self.mainWindow.setup.checklist = checklist
             self.menuBar.setOutstanding(checklist.isComplete ? nil : checklist)
             if checklist.isComplete != self.checklistWasComplete {
@@ -209,6 +221,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         (controller?.engine as? WhisperServerEngine)?.stop()
         transformMonitor?.stop()
+        readMonitor?.stop()
+        reading?.stop()
         monitor?.stop()
         watcher?.stop()
         log.info("Rawi stopping")
@@ -402,6 +416,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if capturing {
                 self.monitor?.stop()
                 self.transformMonitor?.stop()
+                self.readMonitor?.stop()
                 self.log.info("Hotkeys released while a shortcut is recorded")
             } else {
                 self.startMonitoring()
@@ -423,9 +438,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             default: break
             }
         }
+        wireReading()
         applyAppearance()
         tapPattern = TapPattern(doubleTapWindow: .milliseconds(config.doubleTapWindowMs),
                                 minHold: .milliseconds(config.minHoldMs))
+    }
+
+    // MARK: - Reading aloud
+
+    /// The reader, its floating icon, the Reading screen's buttons and the Services
+    /// entry. The shortcut itself is bound in `startMonitoring`, with the others.
+    private func wireReading() {
+        let engine = AppleSpeechEngine()
+        reading = ReadingController(engine: engine, source: SystemTextSource()) { [weak self] in
+            self?.config.reading ?? ReadingSettings()
+        }
+        readingIcon = ReadingIconWindow(controller: reading) { [weak self] in
+            self?.config.reading ?? ReadingSettings()
+        }
+        readingIcon.show()
+        let model = mainWindow.reading
+        model.voices = engine.voices
+        // Natural voices arrive with their own task; until then the screen offers
+        // Apple's voices only, and no download button that does nothing.
+        model.naturalInstalled = false
+        model.downloadNatural = nil
+        model.playSample = { [weak self] voice in self?.playSample(voice) }
+        model.openAccessibility = {
+            Permissions.requestAccessibilityPrompt()
+            Permissions.openSettings(for: .accessibility)
+        }
+        model.openVoiceSettings = {
+            // Spoken Content, where voices are added. On a macOS that no longer
+            // knows the anchor it still lands on Accessibility, one click away.
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
+        syncEscMonitor()
+    }
+
+    /// Read aloud, on its own Carbon registration like transform and command.
+    private func startReadHotkey(dictateKey: HotkeyMatcher?) {
+        readMonitor?.stop()
+        readMonitor = nil
+        guard reading != nil else { return }
+        guard case .keyCode(let code, let mods)? = HotkeyConfig.parse(config.readHotkey) else {
+            log.warn("readHotkey “\(config.readHotkey)” is not a modifier+key combination; "
+                     + "reading has no key.")
+            return
+        }
+        if case .keyCode(let dc, let dm)? = dictateKey, dc == code, dm == mods {
+            log.warn("readHotkey “\(config.readHotkey)” is the dictation hotkey; "
+                     + "reading has no key until one of them changes.")
+            return
+        }
+        let monitor = CarbonHotkeyMonitor(
+            keyCode: nil, modifiers: [],
+            transformKeyCode: code, transformModifiers: mods,
+            onTransformPress: {
+                MainActor.assumeIsolated {
+                    guard let reading = self.reading else { return }
+                    Task { @MainActor in await reading.toggleOrRead() }
+                }
+            })
+        do { try monitor.start() } catch {
+            log.warn("Read hotkey failed to register: \(error.localizedDescription)")
+            return
+        }
+        guard monitor.transformRegistered else {
+            log.warn("Another app already owns \(config.readHotkey); change readHotkey in "
+                     + "\(Config.configFile.path).")
+            return
+        }
+        readMonitor = monitor
+        log.info("Reading on \(config.readHotkey) (no permissions required)")
+    }
+
+    /// Installs the Esc monitor once Accessibility is granted, and drops it when the
+    /// grant goes away. Called at launch and with every checklist refresh, which is
+    /// where a grant made in System Settings is first noticed.
+    private func syncEscMonitor() {
+        let trusted = Permissions.current().accessibility
+        if trusted, escMonitor == nil {
+            escMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard event.keyCode == 53,
+                      event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
+                else { return }
+                MainActor.assumeIsolated { self?.escapeStopsReading() }
+            }
+            log.info("Esc stops reading aloud")
+        } else if !trusted, let installed = escMonitor {
+            NSEvent.removeMonitor(installed)
+            escMonitor = nil
+        }
+    }
+
+    /// Esc while dictating belongs to dictation; otherwise it stops a read.
+    private func escapeStopsReading() {
+        guard let reading, !controller.state.isBusy, reading.session.state != .idle else { return }
+        reading.stop()
+    }
+
+    /// The Services menu entry. macOS hands the selected text over on the
+    /// pasteboard, so this works without Accessibility.
+    @objc func readSelection(_ pboard: NSPasteboard, userData: String,
+                             error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        guard config.reading.servicesItem else {
+            error.pointee = "Read with Rawi is turned off on the Reading screen." as NSString
+            return
+        }
+        guard let text = pboard.string(forType: .string),
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        Task { @MainActor [reading] in await reading?.readSelection(text) }
+    }
+
+    /// The Reading screen's Play sample: a short line in the voice's own language,
+    /// cutting off any sample still speaking.
+    private func playSample(_ voice: SpeechVoice) {
+        let engine = sampleEngine ?? AppleSpeechEngine()
+        sampleEngine = engine
+        engine.stop()
+        let line = voice.language == .arabic
+            ? "هذا ملخص قصير لما اتفقنا عليه في اجتماع التخطيط."
+            : "The first goal is to simplify the first-run experience for new users."
+        Task { @MainActor in
+            do { _ = try await engine.speak(line, voice: voice, speed: 1) } catch {
+                self.log.warn("Sample for \(voice.name) failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     /// One source of truth for every printed shortcut, refreshed whenever the
@@ -443,7 +586,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // in the app said so.
         let bound = config.effectiveDictateHotkey(inputMonitoringGranted: granted)
         let assignments = [("Dictate", bound), ("Transform clipboard", config.transformHotkey),
-                           ("Speak a command", config.commandHotkey), ("Cancel", config.cancelHotkey)]
+                           ("Speak a command", config.commandHotkey), ("Cancel", config.cancelHotkey),
+                           ("Read aloud", config.readHotkey)]
         let clashing = HotkeyConfig.clashes(in: assignments)
         if !clashing.isEmpty {
             log.warn("""
@@ -761,6 +905,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // transforms to lose their key too.
         startTransformHotkey(dictateKey: activeDictateKey)
         startCommandHotkey(dictateKey: activeDictateKey)
+        startReadHotkey(dictateKey: activeDictateKey)
     }
 
     private func startEventTap() throws {
@@ -965,8 +1110,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in await controller.handle(.discardShortTap) }
     }
 
+    /// The cancel key: dictation first, and when nothing is being dictated, a read.
+    /// This is the Esc that still works without Accessibility.
     private func escapePressed() {
-        guard controller.state.isBusy else { return }
+        guard controller.state.isBusy else {
+            if let reading, reading.session.state != .idle { reading.stop() }
+            return
+        }
         Task { @MainActor in await controller.cancelRequested() }
     }
 
@@ -987,6 +1137,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - State
 
     private func stateChanged(_ state: DictationState) {
+        // The reader holds still while you speak and picks up once your words
+        // have landed. Both calls are idempotent in the reader.
+        if state.recordingMode != nil { reading?.setDictating(true) }
+        else if state == .idle { reading?.setDictating(false) }
         stateEnteredAt = Date()
         menuBar.refresh(state: state, permissions: Permissions.current())
         menuBar.setRecent(recentFromHistory())
@@ -1111,6 +1265,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotkeyChanged = reloaded.hotkey != config.hotkey
             || reloaded.transformHotkey != config.transformHotkey
             || reloaded.commandHotkey != config.commandHotkey
+            || reloaded.readHotkey != config.readHotkey
         let transformsChanged = reloaded.cleanup != config.cleanup
         config = reloaded
         let env = DotEnv.load(from: Config.envFile)
@@ -1131,6 +1286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wireParagraphs(env: env)
         wireInsightsWriter(env: env) }
         history.setRetention(days: config.history.retentionDays)
+        // Icon edge and visibility apply live; the reader reads settings per use.
+        readingIcon?.refresh()
         refreshChecklist()
         applyAppearance()
         log.info("Config reloaded (engine=\(config.engine.rawValue), "

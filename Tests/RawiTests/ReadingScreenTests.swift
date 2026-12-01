@@ -36,6 +36,15 @@ import Foundation
         #expect(model.accessibilityGranted == Permissions.current().accessibility)
     }
 
+    @Test("natural voices are offered only when there is a download to run") func offersNatural() {
+        let model = ReadingViewModel()
+        #expect(model.offersNatural == false)          // no download wired: no dead button
+        model.downloadNatural = {}
+        #expect(model.offersNatural)
+        model.naturalInstalled = true
+        #expect(model.offersNatural == false)
+    }
+
     @Test("the read key lives on the Reading screen, not in Settings' key list") func keyList() {
         #expect(SettingsViewModel.Key.settingsKeys.contains(.read) == false)
         #expect(SettingsViewModel.Key.allCases.contains(.read))

@@ -15,6 +15,10 @@ public final class ReadingViewModel: ObservableObject {
     public var settings: SettingsViewModel?
     public init() {}
 
+    /// The Get natural voices row only shows when a download is wired up: a button
+    /// that does nothing is worse than no button.
+    public var offersNatural: Bool { downloadNatural != nil && !naturalInstalled }
+
     /// The permission can change while the screen is open elsewhere, so the view
     /// re-reads it each time it appears.
     public func refreshAccessibility() {
@@ -90,7 +94,7 @@ struct ReadingView: View {
         return card("\(title) voice", language == .english
                     ? "Rawi picks the voice from the page's language. Voices run on this Mac."
                     : "Apple's Arabic voices. Add more in System Settings, Accessibility, Spoken Content.") {
-            if language == .english, !model.naturalInstalled {
+            if language == .english, model.offersNatural {
                 HStack {
                     Text("Natural voices").font(.system(size: TypeScale.small)).foregroundStyle(c(.faint))
                     Spacer()
