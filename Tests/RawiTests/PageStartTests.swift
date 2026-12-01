@@ -36,4 +36,20 @@ import Testing
         #expect(s.sentence == 0)
         #expect(s.note == "That sentence appears more than once. Rawi started at the first.")
     }
+
+    @Test("a hint picks the second of two identical sentences") func hintSecond() {
+        let s = start("Same.", hint: 13, text: "Same. Other. Same.")
+        #expect(s == PageStart(sentence: 2, onlyHighlight: false, note: nil))
+    }
+
+    @Test("a highlight with leading whitespace still lands on the hinted sentence") func hintLeadingSpace() {
+        // The app's range starts at the space before the second "Same."
+        let s = start(" Same.", hint: 12, text: "Same. Other. Same.")
+        #expect(s == PageStart(sentence: 2, onlyHighlight: false, note: nil))
+    }
+
+    @Test("a highlight with a leading newline still lands on the hinted sentence") func hintLeadingNewline() {
+        let s = start("\n Same.", hint: 12, text: "Same. Other.\n Same.")
+        #expect(s == PageStart(sentence: 2, onlyHighlight: false, note: nil))
+    }
 }
