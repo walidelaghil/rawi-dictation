@@ -384,3 +384,56 @@ body.mopen{overflow:hidden}
   .nav .btn.sm{padding:8px 14px}
   .cta .btn{flex:1}
 }
+
+/* ---------- waiting-list pop-up (one question per screen) ---------- */
+.modal{--x:1}
+[dir=rtl] .modal{--x:-1}
+.mlang{display:none;position:absolute;inset-block-start:12px;inset-inline-end:12px;z-index:3;padding:5px 14px;font-size:.88rem;background:var(--s1);line-height:1.6}
+.wl-box .mlang{display:inline-flex}
+.mbox.wl-box{width:min(560px,100%)}
+.wl{position:relative;display:flex;flex-direction:column;min-height:min(560px,calc(100dvh - 34px));background:var(--s1);border:1px solid var(--line2);border-radius:20px;overflow:hidden}
+.wl-bar{height:4px;background:var(--s3);flex:none}
+.wl-bar i{display:block;height:100%;width:0;background:var(--amber);border-radius:0 4px 4px 0;transition:width .35s cubic-bezier(.16,1,.3,1)}
+[dir=rtl] .wl-bar i{border-radius:4px 0 0 4px}
+.wl-back{position:absolute;inset-block-start:12px;inset-inline-start:54px;z-index:3;width:34px;height:34px;border-radius:50%;border:1px solid var(--line2);background:var(--s1);color:var(--text);display:grid;place-items:center;padding:0}
+.wl-back:hover{border-color:var(--amber)}
+.wl-back svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+[dir=rtl] .wl-back svg{transform:scaleX(-1)}
+.wl-stage{flex:1;display:flex;flex-direction:column;padding:56px clamp(20px,5vw,40px) clamp(20px,4vw,32px)}
+.wl-step{flex:1;display:flex;flex-direction:column;gap:18px}
+.wl-step.go{animation:wlslide .32s cubic-bezier(.16,1,.3,1)}
+@keyframes wlslide{from{opacity:0;transform:translateX(calc(var(--d,1) * var(--x) * 22px))}to{opacity:1;transform:none}}
+.wl-eyebrow{color:var(--amber);font-size:.85rem;font-weight:500;margin:0}
+.wl-t{margin:0;font-size:clamp(1.45rem,4.4vw,1.95rem);line-height:1.4;font-weight:600;outline:none}
+.wl-t mark{background:none;color:var(--amber)}
+.wl-sub{margin:0;color:var(--soft);font-size:1rem;line-height:1.7}
+.wl-note{margin:0;color:var(--mute);font-size:.84rem;line-height:1.65}
+.wl-fields{display:grid;gap:14px;margin-block-start:6px}
+.wl-f{display:grid;gap:6px;align-content:start}
+.wl-f label{font-weight:500;font-size:.95rem}
+.wl-f label i{font-style:normal;color:var(--mute);font-weight:400;font-size:.82rem;margin-inline-start:6px}
+.wl input[type=email],.wl input[type=text]{width:100%;background:var(--s2);border:1px solid var(--line2);border-radius:var(--r3);padding:13px 16px;font-size:1.05rem;color:var(--text)}
+.wl input[type=email]:focus,.wl input[type=text]:focus{border-color:var(--amber);outline:none;box-shadow:0 0 0 3px var(--amber-bg)}
+.wl-hp{position:absolute;inset-inline-start:-9999px;width:1px;height:1px;overflow:hidden}
+.wl-err{color:#ff8f8f;font-size:.88rem;margin:0}
+.wl-err:empty{display:none}
+.wl-opts{display:grid;gap:10px}
+.wl-o{position:relative;display:block}
+.wl-o input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.wl-c{display:flex;align-items:center;gap:14px;padding:12px 16px;border:1px solid var(--line2);background:var(--s2);border-radius:var(--r3);transition:border-color .15s,background .15s}
+.wl-c kbd{flex:none;width:28px;height:28px;border-radius:8px;border:1px solid var(--line2);display:grid;place-items:center;font:600 .8rem var(--font);color:var(--mute);transition:all .15s}
+.wl-c b{font-weight:400;font-size:1rem}
+.wl-o:hover .wl-c{border-color:var(--amber)}
+.wl-o input:checked+.wl-c{border-color:var(--amber);background:var(--amber-bg)}
+.wl-o input:checked+.wl-c kbd{background:var(--amber);border-color:var(--amber);color:var(--amber-ink)}
+.wl-o input:focus-visible+.wl-c{outline:2px solid var(--amber);outline-offset:2px}
+.wl-foot{margin-block-start:auto;padding-block-start:10px;display:grid;gap:12px}
+.wl-foot .btn{width:100%;padding:15px 24px;font-size:1.05rem}
+.wl-foot .btn.ghost{color:var(--mute)}
+.wl-foot .btn.ghost:hover{color:var(--text)}
+.wl-foot .btn:disabled{opacity:.5;cursor:wait}
+.wl-done{align-items:center;justify-content:center;text-align:center}
+.wl-tick{width:60px;height:60px;border-radius:50%;background:rgba(127,209,160,.14);border:1px solid var(--ok);display:grid;place-items:center;color:var(--ok);font-size:1.9rem}
+.wl-done .btn{min-width:160px;margin-block-start:10px}
+@media (prefers-reduced-motion:reduce){.wl-step.go,.wl-bar i{animation:none;transition:none}}
+

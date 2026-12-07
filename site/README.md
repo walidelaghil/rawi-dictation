@@ -8,7 +8,8 @@ Plain static HTML, CSS and JS. No build step.
 | `styles.css` | Styles |
 | `engine.js` | The demo's cleanup engine (tested) |
 | `copy.js` | All Arabic and English copy, plus demo data |
-| `app.js` | UI: demo, tabs, pre-sale pop-up, language toggle |
+| `waitlist.js` | Waiting-list pop-up: one question per screen, saves through `/api/waitlist` (tested) |
+| `app.js` | UI: demo, tabs, pop-up, language toggle. `MODE` picks the waiting-list or the pre-sale pop-up |
 | `_headers` | Cloudflare Pages headers. Security headers; the microphone is turned off |
 
 ## Run locally
@@ -17,7 +18,8 @@ Plain static HTML, CSS and JS. No build step.
 python3 -m http.server 8787 --directory site
 ```
 
-Open http://localhost:8787/. Run the engine tests with `node --test site/test/`.
+Open http://localhost:8787/. Run the tests with `node --test site/test/*.mjs` (engine, waiting-list logic, and the `/api/waitlist` function).
+The function does not run under `http.server`, so the pop-up will show its save error locally.
 
 ## Deploy to rawi.waleedelaghil.com (Cloudflare Pages, like Salasa)
 
@@ -26,7 +28,13 @@ Open http://localhost:8787/. Run the engine tests with `node --test site/test/`.
 3. After the first deploy, Custom domains, add `rawi.waleedelaghil.com`. Cloudflare creates the CNAME to the `*.pages.dev` host, since `waleedelaghil.com` is already on Cloudflare.
 4. Open the live URL, pick a sample in the hero demo and confirm the cleaned text appears.
 
-## Still open
+## Waiting list (now live instead of the pre-sale)
+
+`MODE='waitlist'` in `app.js`. Signups go to Loops through `functions/api/waitlist.js`, which needs the `LOOPS_API_KEY`
+secret on the Pages project. Setup, the welcome email and how the data is stored: `docs/waitlist-setup.md`.
+To bring payments back: `docs/PAYMENTS.md`.
+
+## Still open (applies once `MODE='checkout'`)
 
 - The "Reserve my copy for $29" button is inert. Put the checkout link in `app.js`: search for `href="#buy"` and replace it, then remove `aria-disabled` and the `#buy` branch of the click handler.
 - Build and maintenance hours in the pop-up calculator (`BUILD=90, MAINT=30` in `app.js`) are estimates. Replace them with real numbers.

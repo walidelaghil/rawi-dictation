@@ -124,3 +124,43 @@ var TF=[
  {n:{ar:'ثلاث نقاط',en:'Three bullets'},free:1,o:"- Move the launch by a week\n- Docs aren't ready and Sara is out until the 14th\n- The demo still crashes sometimes"}
 ];
 
+/* ====================== waiting list (MODE 'waitlist' in app.js) ====================== */
+var PRICE='\u2066$60\u2069';
+/* Replaces keys of T while MODE is 'waitlist'. The pre-sale copy above stays untouched for later. */
+var WLO={
+ ar:{get:'انضم لقائمة الانتظار'},
+ en:{get:'Join the waiting list'}
+};
+/* The pop-up. q[] follows the order in waitlist.js QUESTIONS: price, tool, language, use. */
+var WL={
+ ar:{
+  ttl:'كن أول من يجرّب <mark>راوي</mark>',sub:'اترك إيميلك ونراسلك عند الإطلاق. دفعة وحدة '+PRICE+'، بدون اشتراك.',
+  email:'الإيميل',name:'الأسم الأول',opt:'اختياري',emErr:'اكتب إيميل صحيح',saveErr:'ما قدرنا نحفظ إيميلك. جرّب مرة ثانية.',
+  next:'التالي',skip:'تخطّي',join:'انضم للقائمة',back:'رجوع',close:'إغلاق',
+  one:'اختر واحد',many:'اختر أكثر من واحد',qn:function(i,n){return'سؤال '+i+' من '+n},
+  req:'يحتاج جهاز Mac بمعالج Apple silicon ونظام macOS 14 أو أحدث.',
+  consent:'بالمتابعة توافق على استلام رسائل الإطلاق من راوي. تقدر تلغي الاشتراك بأي وقت.',
+  q:[
+   {t:'كيف تشوف دفعة وحدة '+PRICE+'؟',o:['أشتري بدون تردد','معقول','أحتاج أفكر','كثير']},
+   {t:'وش تستخدم للإملاء اليوم؟',o:['إملاء أبل','Wispr Flow','MacWhisper','الكتابة الصوتية من قوقل','لا شيء، أكتب']},
+   {t:'بأي لغة تملي؟',o:['عربي','إنجليزي','الاثنين في نفس الجملة']},
+   {t:'وش تملي غالباً؟',o:['رسائل العمل والإيميل','كتابة ومحتوى','أوامر لأدوات الذكاء الاصطناعي','دراسة','غير ذلك']}
+  ],
+  dT:'تم، أنت في القائمة',dP:'نتواصل معك عند الإطلاق. المتوقع نهاية ديسمبر.'
+ },
+ en:{
+  ttl:'Be the first to try <mark>Rawi</mark>',sub:'Leave your email and we will write when it launches. One-time '+PRICE+', no subscription.',
+  email:'Email',name:'First name',opt:'optional',emErr:'Enter a valid email',saveErr:'We could not save your email. Please try again.',
+  next:'Next',skip:'Skip',join:'Join the waiting list',back:'Back',close:'Close',
+  one:'Choose one',many:'Choose any',qn:function(i,n){return'Question '+i+' of '+n},
+  req:'Needs a Mac with Apple silicon and macOS 14 or newer.',
+  consent:'By continuing you agree to receive launch emails from Rawi. Unsubscribe any time.',
+  q:[
+   {t:'How would a one-time '+PRICE+' feel?',o:['Easy yes','Fair','I would need to think','Too much']},
+   {t:'What do you use for dictation today?',o:['Apple Dictation','Wispr Flow','MacWhisper','Google voice typing','Nothing, I type']},
+   {t:'Which language do you dictate in?',o:['Arabic','English','Both, in the same sentence']},
+   {t:'What do you mostly dictate?',o:['Work messages and email','Writing and content','Prompts for AI tools','Study','Other']}
+  ],
+  dT:'You are on the list',dP:'We will contact you once we launch. Expected end of December.'
+ }
+};

@@ -1,6 +1,11 @@
 /* Rawi landing page: UI. Copy and demo data live in copy.js, cleanup in engine.js. */
 (function(){
 'use strict';
+/* 'waitlist': the buttons open the waiting-list pop-up (no payments yet).
+   'checkout': the buttons open the pre-sale offer again. Flip this when a payment gateway is connected,
+   then follow docs/PAYMENTS.md. */
+var MODE='waitlist';
+var WLUI=null;
 var clean=RawiEngine.clean,polish=RawiEngine.polish,na=RawiEngine.na;
 /* ====================== helpers + state ====================== */
 var $=function(s,r){return(r||document).querySelector(s)},$$=function(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s))};
@@ -8,7 +13,7 @@ var RM=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function tk(tokens){return tokens.map(function(x){return x.del?'<del class="'+(x.del==='c'?'c':'f')+'">'+esc(x.w)+'</del>':esc(x.w)}).join(' ')}
 var S={ui:'ar',speak:'ar',fx:0,de:'Slack',dc:false,sn:0,cm:0,cmDone:false,tf:0,last:null,hrs:80,rate:50};
-function t(k){return T[S.ui][k]}
+function t(k){return(MODE==='waitlist'&&WLO[S.ui][k])||T[S.ui][k]}
 function fade(el){if(RM)return;el.classList.remove('fade');void el.offsetWidth;el.classList.add('fade')}
 function mkTabs(host,labels,cur,on,keys){
   host.innerHTML='';
@@ -115,7 +120,7 @@ function renderTf(){
 function renderStatic(){
   $('#imgIn').alt=t('imgIn');$('#imgVc').alt=t('imgVc');
   $('#pvGrid').innerHTML=t('pv').map(function(x){return'<div><h3>'+esc(x[0])+'</h3><p>'+esc(x[1])+'</p></div>'}).join('');
-  (function(){
+  if(MODE==='checkout')(function(){
         var BUILD=90,MAINT=30;
     var me=[['https://www.waleedelaghil.com/','Website','<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.2 3 14.8 0 18M12 3c-3 3.2-3 14.8 0 18"/>'],['https://www.linkedin.com/in/waleed-elaghil/','LinkedIn','<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 10v6M8 7.5v.01M12 16v-6M12 12.5c0-1.4 1-2.5 2.4-2.5s2.1 1 2.1 2.6V16"/>'],['https://waleedelaghil.substack.com/','Substack','<path d="M5 4h14M5 8h14M5 12h14v9l-7-4-7 4z"/>']];
     $('#offer').innerHTML='<div class="of-a"><span class="badge">'+esc(t('ofBadge'))+'</span><h2 data-h="ofH"></h2>'
@@ -145,6 +150,7 @@ function applyLang(){
   $$('.lang').forEach(function(b){b.textContent=t('lang');b.setAttribute('aria-label',S.ui==='ar'?'Switch to English':'التبديل إلى العربية')});
   $('#typeIn').placeholder=t('ph');
   buildSamples();renderFx();renderDe();renderDc();renderSn();renderCmd();renderTf();renderStatic();
+  if(WLUI)WLUI.render();
   if(S.last)process(S.last);else resetOut();
 }
 $$('.lang').forEach(function(b){b.addEventListener('click',function(){S.ui=S.ui==='ar'?'en':'ar';S.speak=S.ui;syncSeg();applyLang()})});
@@ -162,13 +168,18 @@ S.speak='ar';syncSeg();$('#typeIn').value=SAMPLES[0].t;process(SAMPLES[0].t);
 
 (function(){
   var md=$('#modal'),last=null;
+  if(MODE==='waitlist'){
+    var off=$('#offer');off.className='wl';$('.mbox',md).classList.add('wl-box');
+    WLUI=RawiWaitlist.mount(off,{copy:function(){return WL[S.ui]},lang:function(){return S.ui},endpoint:'/api/waitlist',onClose:function(){close()},reducedMotion:RM});
+  }
   function open(from){
     last=from||document.activeElement;md.hidden=false;document.body.classList.add('mopen');
-    requestAnimationFrame(function(){md.classList.add('open');$('.mx',md).focus()});
+    if(WLUI)WLUI.open();
+    requestAnimationFrame(function(){md.classList.add('open');if(!WLUI)$('.mx',md).focus()});
   }
   function close(){
     md.classList.remove('open');document.body.classList.remove('mopen');
-    setTimeout(function(){md.hidden=true},RM?0:250);
+    setTimeout(function(){md.hidden=true;if(WLUI)WLUI.reset()},RM?0:250);
     if(last&&last.focus)last.focus();
   }
   document.addEventListener('click',function(e){

@@ -96,3 +96,21 @@ Each entry: **Asked** (what you wanted) · **Decided** (and why) · **Shipped** 
 - Add card on top (name, when I am in: app / page / field, Detect field, how to shape the text), search when more than 3 rules, list below, hover delete with undo, click a rule to edit it. Built-in rules can be turned off but not edited.
 - The three "what Rawi can read" boxes are now one stacked card at the bottom, not side by side.
 - Tests pass (new edit tests included). Not visually checked by me.
+
+
+---
+
+## 2026-12-07 — Landing page: waiting list instead of the pre-sale
+
+**Asked**
+- No payment license yet, interest is starting: keep the pre-sale offer for later, show a "Join the waiting list" button and a simple pop-up that qualifies people. Price becomes $60. Questions revealed one at a time, optional, Typeform style. Success message says we will contact them at launch, expected end of December. Save to Loops, add a welcome email that asks for feedback (as done for Videx). Push to main.
+
+**Decided**
+- One switch, `MODE` in `site/app.js`, keeps the whole pre-sale flow intact (`docs/PAYMENTS.md` says how to flip it back and what to reprice).
+- Pop-up: email and first name, then four optional questions in the order price, current tool, language, what they dictate. Email is saved right after step 1 so a quit never loses the lead.
+- Loops is the list. One Pages Function upserts the contact; answers are contact properties. No Google Form.
+- Email verification (double opt-in) not built: it costs real signups. Honeypot, server validation and an Origin check instead.
+
+**Shipped**
+- `site/waitlist.js`, `functions/api/waitlist.js`, copy, styles, 23 tests pass, checked in a real browser in both languages and both modes. Setup and welcome email in `docs/waitlist-setup.md`.
+- Not verified: a real signup reaching Loops. That needs `LOOPS_API_KEY` on the Pages project and the Loops properties created.
