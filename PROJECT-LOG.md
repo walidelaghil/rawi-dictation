@@ -114,3 +114,19 @@ Each entry: **Asked** (what you wanted) · **Decided** (and why) · **Shipped** 
 **Shipped**
 - `site/waitlist.js`, `functions/api/waitlist.js`, copy, styles, 23 tests pass, checked in a real browser in both languages and both modes. Setup and welcome email in `docs/waitlist-setup.md`.
 - Not verified: a real signup reaching Loops. That needs `LOOPS_API_KEY` on the Pages project and the Loops properties created.
+
+---
+
+## 2026-12-07 (later) — Waiting list saves to D1, not Loops
+
+**Asked**
+- Skip the email tool. Capture emails now, ask Claude for the list at launch, send manually.
+
+**Decided**
+- Loops removed from the build. Signups go to a Cloudflare D1 database (`rawi-waitlist`), the same "database is the master list" idea as Videx, without the Loops copy.
+- Claude reads the list back through the Cloudflare connection at launch. No welcome email now; the feedback ask goes in the manual launch email.
+
+**Shipped**
+- `functions/api/waitlist.js` rewritten for D1; tests rewritten (24 pass). The exact upsert SQL was run once against the real database with a throwaway row, then deleted.
+- Needs one dashboard step before going live: a D1 binding named `DB` on the Pages project (`docs/waitlist-setup.md`).
+

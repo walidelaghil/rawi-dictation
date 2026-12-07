@@ -1,9 +1,9 @@
 /* Cloudflare Pages Function: POST /api/waitlist
-   Saves a waiting-list signup to Loops (https://loops.so). Needs one secret, LOOPS_API_KEY,
-   set in the Pages project: Settings, Variables and Secrets. See docs/waitlist-setup.md.
+   Saves a waiting-list signup to the D1 database "rawi-waitlist" (table `signups`).
+   Needs one binding on the Pages project, named DB. See docs/waitlist-setup.md.
 
    The page calls this twice: once after the email step (stage "contact") and once at the end
-   (stage "answers"). Both are upserts, so the email is saved even if someone quits halfway. */
+   (stage "answers"). Both are upserts on email, so the email is saved even if someone quits halfway. */
 
 /* Allowed answer keys. site/waitlist.js holds the same lists; a test keeps them in step. */
 export const ALLOWED = {
@@ -13,7 +13,16 @@ export const ALLOWED = {
   use: ['work', 'writing', 'ai', 'study', 'other'],
 };
 
-const LOOPS_UPDATE = 'https://app.loops.so/api/v1/contacts/update';
+/* Column order of the bound values below. */
+export const COLUMNS = ['email', 'first_name', 'ui_language', 'country', 'price_feel', 'current_tool', 'dictation_language', 'dictation_use'];
+
+/* Upsert: a later save only fills in what it knows; it never blanks an earlier answer. */
+const SAVE_SQL =
+  'INSERT INTO signups (' + COLUMNS.join(', ') + ') VALUES (' + COLUMNS.map((_, i) => '?' + (i + 1)).join(', ') + ') ' +
+  'ON CONFLICT(email) DO UPDATE SET ' +
+  COLUMNS.slice(1).map(c => c + ' = COALESCE(excluded.' + c + ', ' + c + ')').join(', ') +
+  ", updated_at = strftime('%Y-%m-%dT%H:%M:%SZ','now')";
+
 const MAX_BODY = 4096;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -31,10 +40,9 @@ function originAllowed(origin) {
   } catch { return false; }
 }
 
-const pick = (value, list) => (typeof value === 'string' && list.includes(value) ? value : undefined);
+const pick = (value, list) => (typeof value === 'string' && list.includes(value) ? value : null);
 
-export async function onRequestPost({ request, env, fetchImpl }) {
-  const doFetch = fetchImpl || fetch;
+export async function onRequestPost({ request, env }) {
   if (!originAllowed(request.headers.get('origin'))) return json({ ok: false, error: 'origin' }, 403);
 
   const text = await request.text();
@@ -49,37 +57,34 @@ export async function onRequestPost({ request, env, fetchImpl }) {
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   if (!EMAIL.test(email) || email.length > 254) return json({ ok: false, error: 'email' }, 400);
 
-  if (!env || !env.LOOPS_API_KEY) return json({ ok: false, error: 'not_configured' }, 503);
+  if (!env || !env.DB) return json({ ok: false, error: 'not_configured' }, 503);
 
-  const props = { email, source: 'rawi-waitlist', userGroup: 'waitlist' };
   const name = typeof body.firstName === 'string' ? body.firstName.trim().slice(0, 60) : '';
-  if (name) props.firstName = name;
-  if (body.uiLanguage === 'ar' || body.uiLanguage === 'en') props.uiLanguage = body.uiLanguage;
   const country = request.headers.get('cf-ipcountry');
-  if (country && /^[A-Z]{2}$/.test(country)) props.country = country;
-
   const a = body.answers && typeof body.answers === 'object' ? body.answers : {};
-  const price = pick(a.price, ALLOWED.price); if (price) props.priceFeel = price;
-  const tool = pick(a.tool, ALLOWED.tool); if (tool) props.currentTool = tool;
-  const lang = pick(a.language, ALLOWED.language); if (lang) props.dictationLanguage = lang;
-  if (Array.isArray(a.use)) {
-    const use = [...new Set(a.use.filter(v => ALLOWED.use.includes(v)))];
-    if (use.length) props.dictationUse = use.join(',');
-  }
+  const use = Array.isArray(a.use) ? [...new Set(a.use.filter(v => ALLOWED.use.includes(v)))] : [];
 
-  let res;
+  const values = [
+    email,
+    name || null,
+    body.uiLanguage === 'ar' || body.uiLanguage === 'en' ? body.uiLanguage : null,
+    country && /^[A-Z]{2}$/.test(country) ? country : null,
+    pick(a.price, ALLOWED.price),
+    pick(a.tool, ALLOWED.tool),
+    pick(a.language, ALLOWED.language),
+    use.length ? use.join(',') : null,
+  ];
+
   try {
-    res = await doFetch(LOOPS_UPDATE, {
-      method: 'PUT',
-      headers: { Authorization: 'Bearer ' + env.LOOPS_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify(props),
-    });
-  } catch { return json({ ok: false, error: 'upstream' }, 502); }
-  if (!res.ok) return json({ ok: false, error: 'upstream' }, 502);
+    await env.DB.prepare(SAVE_SQL).bind(...values).run();
+  } catch (e) {
+    console.error('waitlist save failed', e && e.message);
+    return json({ ok: false, error: 'storage' }, 500);
+  }
   return json({ ok: true });
 }
 
-export function onRequest({ request }) {
+export function onRequest() {
   /* Anything but POST: a plain 405, so the endpoint is not a browsable page. */
   return new Response('Method not allowed', { status: 405, headers: { allow: 'POST' } });
 }

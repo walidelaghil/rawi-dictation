@@ -1,7 +1,7 @@
 /* Rawi waiting-list pop-up: form logic and UI.
    One question per screen. Email and first name first (the email is saved right away),
    then four optional questions. Copy lives in copy.js (WL). The server side is
-   functions/api/waitlist.js, which saves to Loops. */
+   functions/api/waitlist.js, which saves to the D1 database. */
 (function (root, factory) {
   var api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;

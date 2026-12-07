@@ -18,7 +18,7 @@ Plain static HTML, CSS and JS. No build step.
 python3 -m http.server 8787 --directory site
 ```
 
-Open http://localhost:8787/. Run the tests with `node --test site/test/*.mjs` (engine, waiting-list logic, and the `/api/waitlist` function).
+Open http://localhost:8787/. Run the tests with `node --test site/test/*.mjs` (engine, waiting-list logic, and the `/api/waitlist` function with a fake database).
 The function does not run under `http.server`, so the pop-up will show its save error locally.
 
 ## Deploy to rawi.waleedelaghil.com (Cloudflare Pages, like Salasa)
@@ -30,8 +30,8 @@ The function does not run under `http.server`, so the pop-up will show its save 
 
 ## Waiting list (now live instead of the pre-sale)
 
-`MODE='waitlist'` in `app.js`. Signups go to Loops through `functions/api/waitlist.js`, which needs the `LOOPS_API_KEY`
-secret on the Pages project. Setup, the welcome email and how the data is stored: `docs/waitlist-setup.md`.
+`MODE='waitlist'` in `app.js`. Signups are saved to the D1 database `rawi-waitlist` by `functions/api/waitlist.js`,
+which needs a D1 binding named `DB` on the Pages project. Setup, where the data is and how to get the emails: `docs/waitlist-setup.md`.
 To bring payments back: `docs/PAYMENTS.md`.
 
 ## Still open (applies once `MODE='checkout'`)

@@ -1,87 +1,58 @@
 # Waiting list: setup
 
-The pop-up on rawi.waleedelaghil.com saves signups to **Loops** through one Cloudflare Pages Function
-(`functions/api/waitlist.js`). Loops is the list: every signup is a contact there, with the answers as properties.
+The pop-up on rawi.waleedelaghil.com saves signups to a **Cloudflare D1 database** called `rawi-waitlist`
+through one Pages Function (`functions/api/waitlist.js`). No email tool is connected: at launch you ask for the
+list and send the emails yourself.
 
 ## Where the data lives
 
-| Data | Where |
+| | |
 |---|---|
-| Email, first name | Loops contact (`email`, `firstName`) |
-| Group and source | Loops `userGroup = waitlist`, `source = rawi-waitlist` |
-| Page language, country | Loops properties `uiLanguage` (ar or en), `country` (from Cloudflare) |
-| Answers | Loops properties `priceFeel`, `currentTool`, `dictationLanguage`, `dictationUse` |
+| Database | D1 `rawi-waitlist` (id `d0228bfc-4e93-45b1-a3c2-27c6490ce1b1`), table `signups` |
+| One row per email | `email` (unique), `first_name`, `ui_language`, `country` |
+| Answers | `price_feel`, `current_tool`, `dictation_language`, `dictation_use` |
+| Times | `created_at`, `updated_at` (UTC) |
 
-The page saves twice: right after the email step (so a lead is never lost to a long form) and again at the end
-or when the pop-up is closed, with whatever was answered. Both are upserts, so one person is one contact.
+The page saves twice: right after the email step (so a lead is never lost to a long form) and again at the end or
+when the pop-up is closed, with whatever was answered. Both are upserts on email, so one person is one row and a
+later save never blanks an earlier answer.
 
-## One-time setup (about 15 minutes)
+## One thing to do in Cloudflare (1 minute)
 
-1. **Loops API key.** Loops, Settings, API, generate a key.
-2. **Add it to Cloudflare.** Workers & Pages, the Rawi Pages project, Settings, Variables and Secrets, add a
-   **secret** named `LOOPS_API_KEY` for **Production** (and Preview if you want preview deploys to save too). Redeploy once.
-3. **Create the contact properties in Loops** (Settings, Contact properties), all type *string*, names exactly:
-   `uiLanguage`, `country`, `priceFeel`, `currentTool`, `dictationLanguage`, `dictationUse`.
-   Loops rejects a request that names a property it does not know.
-4. **Sending domain.** Loops, Settings, Domain: add the DNS records Loops shows you (SPF, DKIM, DMARC) in the
-   Cloudflare DNS of waleedelaghil.com. Without this the welcome email lands in spam or does not send.
-5. **Welcome email.** Loops, Loops, new loop. Trigger: **Contact added**, filter `userGroup` is `waitlist`.
-   Make two loops, one per language, filtered on `uiLanguage` = `ar` or `en`. Copy below.
-6. **Test.** Open the site, sign up with your own address. The contact should appear in Loops within seconds
-   with all properties, and the welcome email should arrive.
+The function reaches the database through a **binding** that has to be added to the Pages project once:
 
-If `LOOPS_API_KEY` is missing the endpoint answers 503 and the pop-up shows "We could not save your email".
-The page never pretends a signup worked when it did not.
+1. Cloudflare dashboard, Workers & Pages, the Rawi Pages project.
+2. Settings, Bindings, Add, **D1 database**.
+3. Variable name: `DB` (exactly). Database: `rawi-waitlist`. Save. Add it for **Production** (and Preview if you want preview deploys to save too).
+4. Redeploy (Deployments, the latest one, Retry). Bindings only apply to the next deployment.
 
-## Welcome email (draft, we ask for feedback)
+Until the binding exists the endpoint answers 503 and the pop-up shows "We could not save your email". The page
+never pretends a signup worked when it did not.
 
-Send from your own name, plain text style, no images. Reply-to is your real inbox, because the feedback ask is "reply to this email".
+## Getting the emails at launch
 
-**English** (subject: `You're on the Rawi list`)
+Ask Claude: "share the waiting list". It reads the table through the Cloudflare connection and gives you the emails
+with the answers. Or in the dashboard: Storage & Databases, D1, `rawi-waitlist`, Console:
 
-> Hi {{firstName}},
->
-> You're on the list. Rawi is Arabic and English dictation for Mac, built so one sentence can switch between
-> the two without breaking. I'm aiming to open it by the end of December and I'll write to you the day it does.
->
-> While you wait, one question, and a one-line answer is plenty. Just reply to this email:
->
-> **What is the one thing you would want dictation to get right for you?**
->
-> I read every reply and it decides what I fix first.
->
-> A reminder: Rawi needs a Mac with Apple silicon and macOS 14 or newer.
->
-> Waleed
+```sql
+SELECT email, first_name, ui_language, country, price_feel, current_tool, dictation_language, dictation_use, created_at
+FROM signups ORDER BY created_at;
+```
 
-**Arabic** (subject: `أنت في قائمة راوي`)
+## Sending the launch email yourself
 
-> هلا {{firstName}}،
->
-> أنت الحين في القائمة. راوي إملاء بالعربي والإنجليزي للماك، مبني عشان تتكلم بالاثنين في الجملة الواحدة
-> وما يخرب شي. أستهدف الافتتاح نهاية ديسمبر، وأكتب لك يوم يفتح.
->
-> وأنت تنتظر، سؤال واحد، وسطر واحد يكفي. بس رد على هذا الإيميل:
->
-> **وش الشي الوحيد اللي تبي الإملاء يضبطه لك؟**
->
-> أقرأ كل رد، وهو اللي يحدد وش أصلح أول.
->
-> للتذكير: راوي يحتاج جهاز Mac بمعالج Apple silicon ونظام macOS 14 أو أحدث.
->
-> وليد
+- People agreed to "receive launch emails from Rawi" (the line under the first step). Send one launch email, not a newsletter.
+- Put **BCC** only, never a visible To list, and give a one-line way to opt out (reply "stop"). Canada's anti-spam law (CASL) expects both.
+- Write to Arabic and English signups in their own language: `ui_language` is `ar` or `en`.
+- Ask for feedback in that email, as you did for Videx.
 
-Replace this with the Videx welcome email wording if you prefer it; the feedback ask is the part that matters.
-If the `{{firstName}}` is empty (name is optional), set a fallback in Loops such as "there" / "صديقي".
+## Protections
 
-## Email verification
+Hidden honeypot field, server-side validation of every value, an Origin check, and a cap on body size. No email
+verification: a confirm-your-email step cuts fake signups but also real ones. Add Cloudflare Turnstile only if junk
+signups show up in the table.
 
-Not built. A confirm-your-email step (double opt-in) cuts fake signups but also cuts real ones, and needs a
-transactional template in Loops plus a signed confirm link. Today the protections are: a hidden honeypot field,
-server-side validation, an Origin check, and Loops bouncing invalid addresses. Add Cloudflare Turnstile or
-double opt-in only if junk signups show up in the list.
-
-## Local test without Loops
+## Local test
 
 ```bash
 node --test site/test/*.mjs
